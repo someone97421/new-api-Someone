@@ -661,7 +661,7 @@ func TestTaskAdaptorHookFetchReachesRequestHostsOnly(t *testing.T) {
 		switch r.URL.Path {
 		case "/info":
 			assert.Equal(t, "Bearer key", r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"from":"base"}`))
+			_, _ = fmt.Fprintf(w, `{"padding":"%s","from":"base"}`, strings.Repeat("x", 1<<20))
 		case "/moved":
 			http.Redirect(w, r, extra.URL+"/elsewhere", http.StatusFound)
 		default:
@@ -2092,7 +2092,12 @@ func TestTaskAdaptorAppliesVideoTaskEndpointOverrides(t *testing.T) {
 				requestBytes, err := io.ReadAll(body)
 				require.NoError(t, err)
 				if multipartBody {
-					reader := multipart.NewReader(bytes.NewReader(requestBytes), strings.TrimPrefix(c.GetHeader("Content-Type"), "multipart/form-data; boundary="))
+					upstreamRequest := httptest.NewRequest(http.MethodPost, adaptor.submit.URL, bytes.NewReader(requestBytes))
+					require.NoError(t, adaptor.BuildRequestHeader(c, upstreamRequest, info))
+					mediaType, params, err := mime.ParseMediaType(upstreamRequest.Header.Get("Content-Type"))
+					require.NoError(t, err)
+					require.Equal(t, "multipart/form-data", mediaType)
+					reader := multipart.NewReader(upstreamRequest.Body, params["boundary"])
 					form, err := reader.ReadForm(1024)
 					require.NoError(t, err)
 					defer form.RemoveAll()
@@ -2534,41 +2539,53 @@ export function parseSubmitResponse(ctx,response){return {taskId:response.body.t
 	}
 }
 
-// A native route that declares retainResult: false never persists its reply,
-// so a Base64 image reply may exceed the 1 MiB task data limit.
-func TestTaskSubmitReplyLimitFollowsRetainResult(t *testing.T) {
-	plugin, err := pluginruntime.CompilePlugin(documentStreamPlugin, pluginruntime.Options{})
+func TestTaskSubmitReplyLimitFollowsResultRetention(t *testing.T) {
+	source := strings.Replace(mockPlugin, `taskData: {accepted: true, status: resp.statusCode},`,
+		`taskData: resp.body, state: resp.body.data, immediate: resp.body.pending ? null : {status: "SUCCESS"},`, 1)
+	plugin, err := pluginruntime.CompilePlugin(source, pluginruntime.Options{})
 	require.NoError(t, err)
-	document := strings.Repeat("x", maxTaskPluginPersistedJSONBytes+1024)
+	previous := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 2
+	t.Cleanup(func() { constant.MaxFileDownloadMB = previous })
 	discard := false
 	for _, tc := range []struct {
-		name   string
-		retain *bool
-		valid  bool
+		name     string
+		protocol string
+		retain   *bool
+		size     int
+		pending  bool
+		wantErr  string
 	}{
-		{"retained reply", nil, false},
-		{"discarded reply", &discard, true},
+		{"retained native reply", "", nil, (1 << 20) + 1, false, "task submit response exceeds size limit"},
+		{"inline native reply", "", &discard, 2 << 20, false, ""},
+		{"inline image reply", pluginruntime.ProtocolOpenAIImage, nil, 2 << 20, false, ""},
+		{"image above download limit", pluginruntime.ProtocolOpenAIImage, nil, (2 << 20) + 1, false, "task submit response exceeds size limit"},
+		{"asynchronous image snapshot", pluginruntime.ProtocolOpenAIImage, nil, (1 << 20) + 1, true, "task data exceeds size limit"},
+		{"retained video reply", "openai_video", nil, (1 << 20) + 1, false, "task submit response exceeds size limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			info := &relaycommon.RelayInfo{OriginModelName: "alias", ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "document", ChannelBaseUrl: "https://provider.example"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "public-document"}}
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}, TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
 			adaptor := New(plugin)
 			adaptor.Init(info)
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/compile", nil)
-			c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: pluginruntime.Route{Method: http.MethodPost, Path: "/compile", Type: pluginruntime.RouteTypeSubmit, RetainResult: tc.retain}})
-			c.Set("task_request", map[string]any{"responseType": "json"})
-			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
-			_, err := adaptor.BuildRequestBody(c, info)
-			require.NoError(t, err)
-			body := `{"document":"` + document + `","units":1}`
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			if tc.protocol == "" {
+				c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: pluginruntime.Route{Type: pluginruntime.RouteTypeSubmit, RetainResult: tc.retain}})
+			} else {
+				c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: tc.protocol})
+			}
+			const prefix = `{"data":[{"b64_json":"`
+			suffix := fmt.Sprintf(`"}],"id":"upstream-1","pending":%t}`, tc.pending)
+			body := prefix + strings.Repeat("A", tc.size-len(prefix)-len(suffix)) + suffix
 			parsed, taskErr := adaptor.ParseResponse(c, &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, info)
-			if !tc.valid {
+			if tc.wantErr != "" {
 				require.NotNil(t, taskErr)
-				assert.Contains(t, taskErr.Error.Error(), "exceeds size limit")
+				assert.ErrorContains(t, taskErr.Error, tc.wantErr)
 				return
 			}
 			require.Nil(t, taskErr)
-			assert.Len(t, parsed.TaskData, len(body))
+			assert.Len(t, parsed.TaskData, tc.size)
+			assert.Empty(t, parsed.PluginState, "an inline result still has a 1 MiB state limit")
 		})
 	}
 }
@@ -3281,18 +3298,16 @@ export function buildResubmitRequest(ctx, failure) {
 	assert.Contains(t, string(outcome.PluginState), `"attempts":1`)
 }
 
-func TestTaskAdaptorBodyTextReplacementAcrossChannels(t *testing.T) {
+func TestTaskAdaptorRebuildsProtocolRequestAcrossProviders(t *testing.T) {
 	source := `
-export const meta = {apiVersion:1,key:"replace-task",name:"Replace Task",version:"1.0.0",author:{name:"Test"},models:["old-model"],fetchMode:"per_task",requiredCapabilities:["json-order@1"],protocols:["openai_image"],usageSchema:{image_count:{type:"number",unit:"count"}}};
-export const protocols = {openai_image:{decodeRequest(ctx){return {kind:"submit",model:ctx.model,requestBody:ctx.body.value}},render(){return {data:[]}}}};
+export const meta = {apiVersion:1,key:"replace-%PROVIDER%",name:"Replace Task",version:"1.0.0",author:{name:"Test"},models:["old-model"],fetchMode:"per_task",requiredCapabilities:["json-order@1"],protocols:["openai_image"],usageSchema:{image_count:{type:"number",unit:"count"}}};
+export const protocols = {openai_image:{decodeRequest(ctx){const body = utils.json.clone(ctx.body.value); body.provider = "%PROVIDER%"; return {kind:"submit",model:ctx.model,requestBody:body}},render(){return {data:[]}}}};
 export function buildSubmitRequest(ctx){const b = utils.json.clone(ctx.requestBody); b.model = ctx.upstreamModel; return {url:ctx.baseUrl+"/submit",body:b}}
 export function extractUsage(ctx){return {image_count:Number(ctx.requestBody.count)}}
 export function parseSubmitResponse(){return {taskId:"one"}}
 export function buildQueryRequest(){return {}}
 export function parseTaskResult(){return {status:"SUCCESS"}}
 `
-	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
-	require.NoError(t, err)
 	raw := `{"model":"old-model","prompt":"old","count":"one","extra":{"z":"old","a":false}}`
 	var value any
 	require.NoError(t, common.Unmarshal([]byte(raw), &value))
@@ -3302,9 +3317,11 @@ export function parseTaskResult(){return {status:"SUCCESS"}}
 	}
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
-	c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_image", Model: "old-model"})
 	c.Set(pluginruntime.ContextKeyProtocolRequest, protocol)
 	for _, target := range []string{"first", "second"} {
+		plugin, err := pluginruntime.NewRegistry().Register(strings.ReplaceAll(source, "%PROVIDER%", target), pluginruntime.Options{})
+		require.NoError(t, err)
+		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_image", Model: "old-model"})
 		info := &relaycommon.RelayInfo{OriginModelName: "old-model", TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{
 			ChannelBaseUrl: "https://provider.example", ChannelSetting: dto.ChannelSettings{BodyTextReplacement: &dto.BodyTextReplacement{Enabled: true, Rules: []dto.BodyTextReplacementRule{{From: "old", To: target}, {From: "one", To: "2"}}}},
 		}}
@@ -3322,7 +3339,7 @@ export function parseTaskResult(){return {status:"SUCCESS"}}
 		require.NoError(t, err)
 		wire, err := io.ReadAll(body)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"model":"upstream-model","prompt":"`+target+`","count":"2","extra":{"z":"`+target+`","a":false}`+wantOverride+`}`, string(wire))
+		assert.JSONEq(t, `{"model":"upstream-model","prompt":"`+target+`","count":"2","extra":{"z":"`+target+`","a":false},"provider":"`+target+`"`+wantOverride+`}`, string(wire))
 		facts, err := adaptor.ExtractUsageFactsValidated(c, info)
 		require.NoError(t, err)
 		encoded, err := common.Marshal(facts)
