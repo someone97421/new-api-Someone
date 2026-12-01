@@ -223,7 +223,15 @@ export interface AffiliateTransferRequest {
 /**
  * User wallet data
  */
+export interface SubaccountBalance {
+  available_quota: number
+  quota_limit: number | null
+  used_quota: number
+  occupied_quota: number
+}
+
 export interface UserWalletData {
+  subaccount_balance?: SubaccountBalance
   is_subaccount?: boolean
   /** User ID */
   id: number

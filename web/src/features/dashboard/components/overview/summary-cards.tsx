@@ -23,10 +23,13 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaggerContainer, StaggerItem } from '@/components/page-transition'
+import { SubaccountQuota } from '@/components/subaccount-quota'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { getUserQuotaDates } from '@/features/dashboard/api'
 import { useSummaryCardsConfig } from '@/features/dashboard/hooks/use-dashboard-config'
 import type { QuotaDataItem } from '@/features/dashboard/types'
+import { walletProfileQuery } from '@/features/wallet/api'
 import { useStatus } from '@/hooks/use-status'
 import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
@@ -140,6 +143,11 @@ const HEALTH_CONFIG: Record<
 export function SummaryCards() {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
+  const wallet = useQuery({
+    ...walletProfileQuery(user?.id),
+    enabled: !!user?.is_subaccount,
+  })
+  const balance = wallet.data?.subaccount_balance
   const { status, loading } = useStatus()
 
   const summaryTimeRange = useMemo(() => computeTimeRange(1), [])
@@ -272,6 +280,26 @@ export function SummaryCards() {
                   : t('Monitor balance, usage, and request volume')}
               </p>
             </div>
+            {user?.is_subaccount && (
+              <div className='min-w-0'>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Available Balance')}
+                </p>
+                {wallet.isPending ? (
+                  <Skeleton className='mt-1 h-6 w-20' />
+                ) : (
+                  <p className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
+                    {balance ? (
+                      <SubaccountQuota value={balance.available_quota} />
+                    ) : (
+                      <Link to='/wallet' className='text-sm underline'>
+                        {t('Wallet')}
+                      </Link>
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
           <StaggerContainer className='grid grid-cols-3 gap-1.5 sm:gap-3'>
             {items.map((it) => (

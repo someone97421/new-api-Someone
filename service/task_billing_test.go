@@ -1870,3 +1870,63 @@ func TestTaskSettlementAndFailureUsePersistedWallet(t *testing.T) {
 	assert.Equal(t, actorID, log.UserId)
 	assert.Equal(t, tokenID, log.TokenId)
 }
+
+func TestSharedWalletReservationAndTaskSettlement(t *testing.T) {
+	truncate(t)
+	seedUser(t, 401, 100)
+	seedChannel(t, 401)
+	limit := int64(60)
+	child := model.User{Id: 402, ParentId: 401, Username: "wallet_child", AffCode: "wallet_child", UsedQuota: 20, SubaccountQuotaLimit: &limit}
+	require.NoError(t, model.DB.Create(&child).Error)
+	balance, err := model.GetSubaccountBalance(child.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(20), balance.OccupiedQuota)
+	assert.Equal(t, 40, balance.AvailableQuota)
+
+	type reservation struct {
+		ok  bool
+		err error
+	}
+	results := make(chan reservation, 2)
+	for range 2 {
+		go func() {
+			ok, err := model.TryReserveWalletQuota(child.Id, child.ParentId, 40)
+			results <- reservation{ok, err}
+		}()
+	}
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	require.NotEqual(t, first.ok, second.ok)
+	assert.Equal(t, 60, getUserQuota(t, child.ParentId))
+	balance, err = model.GetSubaccountBalance(child.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 20, balance.UsedQuota)
+	assert.Equal(t, int64(60), balance.OccupiedQuota)
+	assert.Zero(t, balance.AvailableQuota)
+	ok, err := model.TryReserveWalletQuota(child.Id, child.ParentId, 0)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	task := model.Task{TaskID: "shared-wallet-task", UserId: child.Id, ChannelId: 401, Quota: 40, PrivateData: model.TaskPrivateData{WalletPayerId: child.ParentId}}
+	require.NoError(t, model.DB.Create(&task).Error)
+	stale := task
+	RecalculateTaskQuota(context.Background(), &task, 50, common.NewMessage("settled actual usage", nil))
+	RecalculateTaskQuota(context.Background(), &stale, 50, common.NewMessage("settled actual usage", nil))
+	assert.Equal(t, 50, getUserQuota(t, child.ParentId))
+	assert.Equal(t, 50, getTaskQuota(t, task.ID))
+	balance, err = model.GetSubaccountBalance(child.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(70), balance.OccupiedQuota)
+	assert.Zero(t, balance.AvailableQuota)
+
+	stale = task
+	require.True(t, RefundTaskQuota(context.Background(), &task, "upstream failed"))
+	require.True(t, RefundTaskQuota(context.Background(), &stale, "upstream failed"))
+	assert.Equal(t, 100, getUserQuota(t, child.ParentId))
+	assert.Zero(t, getTaskQuota(t, task.ID))
+	balance, err = model.GetSubaccountBalance(child.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(20), balance.OccupiedQuota)
+	assert.Equal(t, 40, balance.AvailableQuota)
+}

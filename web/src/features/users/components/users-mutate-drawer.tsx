@@ -74,7 +74,7 @@ import {
   type AdminPermissionMatrix,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import { formatQuota, quotaUnitsToDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { accountPasswordSchema } from '@/lib/password-policy'
 import { ROLE } from '@/lib/roles'
@@ -98,6 +98,7 @@ import {
   transformUserToFormDefaults,
 } from '../lib'
 import type { User } from '../types'
+import { SubaccountQuotaSettings } from './subaccount-quota-settings'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -118,6 +119,7 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [userDetails, setUserDetails] = useState<User>()
   // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
   // routine edits of an administrator do not require step-up verification.
   const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
@@ -146,17 +148,24 @@ export function UsersMutateDrawer({
   // Load existing data when updating
   useEffect(() => {
     if (open && isUpdate && currentRow) {
-      // For update, fetch fresh data
+      let active = true
       getUser(currentRow.id)
         .then((result) => {
+          if (!active) return
           if (result.success && result.data) {
+            setUserDetails(result.data)
             loadedPermissions.current = result.data.admin_permissions
             form.reset(transformUserToFormDefaults(result.data))
           } else {
             handleServerError(result, t('Failed to load'))
           }
         })
-        .catch((error) => handleServerError(error, t('Failed to load')))
+        .catch((error) => {
+          if (active) handleServerError(error, t('Failed to load'))
+        })
+      return () => {
+        active = false
+      }
     } else if (open && !isUpdate) {
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
@@ -167,7 +176,11 @@ export function UsersMutateDrawer({
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
-  const currentQuotaRaw = form.watch('quota_dollars') || 0
+  const details = userDetails?.id === currentRow?.id ? userDetails : undefined
+  const user = details ?? currentRow
+  const parentId = user?.parent_id ?? 0
+  const walletQuota = user?.quota ?? 0
+  const displayedWalletQuota = quotaUnitsToDollars(walletQuota)
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
@@ -264,13 +277,11 @@ export function UsersMutateDrawer({
     if (!currentRow) return
     try {
       const result = requireServerSuccess(await getUser(currentRow.id))
-      if (result.success && result.data) {
-        loadedPermissions.current = result.data.admin_permissions
-        form.reset(transformUserToFormDefaults(result.data))
-      }
-      triggerRefresh()
+      if (result.data) setUserDetails(result.data)
     } catch (error) {
       handleServerError(error, t('Failed to load'))
+    } finally {
+      triggerRefresh()
     }
   }
 
@@ -281,6 +292,8 @@ export function UsersMutateDrawer({
         onOpenChange={(v) => {
           onOpenChange(v)
           if (!v) {
+            setQuotaDialogOpen(false)
+            setUserDetails(undefined)
             form.reset()
           }
         }}
@@ -452,44 +465,46 @@ export function UsersMutateDrawer({
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name='quota_dollars'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {t('Remaining Quota ({{currency}})', {
-                            currency: currencyLabel,
-                          })}
-                        </FormLabel>
-                        <div className='flex gap-2'>
-                          <FormControl>
-                            <Input
-                              value={
-                                tokensOnly
-                                  ? String(field.value || 0)
-                                  : (field.value || 0).toFixed(6)
-                              }
-                              readOnly
-                              className='flex-1'
-                            />
-                          </FormControl>
-                          <Button
-                            type='button'
-                            variant='outline'
-                            onClick={() => setQuotaDialogOpen(true)}
-                          >
-                            <Pencil className='mr-1 h-4 w-4' />
-                            {t('Adjust Quota')}
-                          </Button>
-                        </div>
-                        <FormDescription>
-                          {formatQuota(parseQuotaFromDollars(field.value || 0))}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {user && parentId > 0 && (
+                    <SubaccountQuotaSettings
+                      user={user}
+                      parentId={parentId}
+                      canEditLimit={!!details && canEditAdminPermissions}
+                      onSaved={refreshUserData}
+                    />
+                  )}
+                  {details && parentId === 0 && (
+                    <div className='grid gap-2'>
+                      <Label htmlFor='user-wallet-quota'>
+                        {t('Remaining Quota ({{currency}})', {
+                          currency: currencyLabel,
+                        })}
+                      </Label>
+                      <div className='flex gap-2'>
+                        <Input
+                          id='user-wallet-quota'
+                          value={
+                            tokensOnly
+                              ? String(displayedWalletQuota)
+                              : displayedWalletQuota.toFixed(6)
+                          }
+                          readOnly
+                          className='flex-1'
+                        />
+                        <Button
+                          type='button'
+                          variant='outline'
+                          onClick={() => setQuotaDialogOpen(true)}
+                        >
+                          <Pencil className='mr-1 h-4 w-4' />
+                          {t('Adjust Quota')}
+                        </Button>
+                      </div>
+                      <span className='text-muted-foreground text-sm'>
+                        {formatQuota(walletQuota)}
+                      </span>
+                    </div>
+                  )}
 
                   <FormField
                     control={form.control}
@@ -607,12 +622,12 @@ export function UsersMutateDrawer({
       </Sheet>
 
       {/* Adjust Quota Dialog */}
-      {currentRow && (
+      {open && details && parentId === 0 && (
         <UserQuotaDialog
           open={quotaDialogOpen}
           onOpenChange={setQuotaDialogOpen}
-          userId={currentRow.id}
-          currentQuota={parseQuotaFromDollars(currentQuotaRaw || 0)}
+          userId={details.id}
+          currentQuota={walletQuota}
           onSuccess={refreshUserData}
         />
       )}

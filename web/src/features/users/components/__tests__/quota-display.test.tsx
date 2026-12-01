@@ -52,6 +52,7 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { Users } from '../..'
 import type { User } from '../../types'
 import { useUsersColumns } from '../users-columns'
 import { UsersProvider } from '../users-provider'
@@ -254,8 +255,23 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(emptyInvitation = false) {
-  useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
+async function renderUsersList(
+  emptyInvitation = false,
+  account?: { role: number }
+) {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: account?.role ?? 100 })
+  const child = {
+    parent_id: 17,
+    parent_username: 'wallet-owner',
+    subaccount_balance: {
+      available_quota: 1000000,
+      used_quota: 500000,
+      quota_limit: 5000000 as number | null,
+      occupied_quota: 0,
+    },
+  }
   const usersResponse = {
     data: {
       success: true,
@@ -276,25 +292,67 @@ async function renderUsersList(emptyInvitation = false) {
             aff_count: emptyInvitation ? 0 : 2,
             aff_history_quota: emptyInvitation ? 0 : 500000,
             inviter_id: emptyInvitation ? 0 : 42,
+            ...(account ? child : {}),
           },
         ],
         total: 1,
       },
     },
   }
-  const get = vi
-    .spyOn(api, 'get')
-    .mockImplementation(async (url) =>
-      url === '/api/group/'
-        ? { data: { success: true, data: ['default'] } }
-        : usersResponse
-    )
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/group/') {
+      return { data: { success: true, data: ['default'] } }
+    }
+    if (url === '/api/authz/catalog') {
+      return { data: { success: true, data: {} } }
+    }
+    if (url === '/api/user/2') {
+      return {
+        data: {
+          success: true,
+          data: { ...usersResponse.data.data.items[0], ...child },
+        },
+      }
+    }
+    if (url === '/api/user/17') {
+      return {
+        data: {
+          success: true,
+          data: { id: 17, username: 'wallet-owner', quota: 9000000 },
+        },
+      }
+    }
+    return usersResponse
+  })
+  if (account) {
+    vi.spyOn(api, 'put').mockImplementation(async () => {
+      child.subaccount_balance = {
+        ...child.subaccount_balance,
+        quota_limit: null,
+      }
+      Object.assign(usersResponse.data.data.items[0], child)
+      return { data: { success: true } }
+    })
+  }
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const users = createRoute({
     getParentRoute: () => auth,
     path: 'users/',
-    component: UsersPage,
+    validateSearch: (search: Record<string, unknown>) => ({
+      ...search,
+      walletUserId:
+        typeof search.walletUserId === 'number'
+          ? search.walletUserId
+          : undefined,
+    }),
+    component: account
+      ? () => (
+          <TooltipProvider>
+            <Users />
+          </TooltipProvider>
+        )
+      : UsersPage,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([users])]),
@@ -335,6 +393,68 @@ it('sends balance sorting to the server and keeps invitation details on two line
   ).not.toBeInTheDocument()
   expect(screen.getByText('Inviter ID: 42')).toBeInTheDocument()
   expect(screen.getByText(/Invited 2 users · Earnings:/)).toBeInTheDocument()
+})
+
+it('opens the exact parent wallet and shows the effective child balance and limit in the list', async () => {
+  const get = await renderUsersList(false, { role: 100 })
+  expect(
+    screen.getByRole('button', {
+      name: 'Available Balance 2; Used amount 1; Lifetime quota limit 10',
+    })
+  ).toBeInTheDocument()
+  expect(screen.queryByText('0.0038')).not.toBeInTheDocument()
+  await userEvent.click(
+    screen.getByRole('link', { name: 'View parent wallet' })
+  )
+  const wallet = await screen.findByRole('dialog', { name: 'Parent wallet' })
+  expect(
+    await within(wallet).findByText('wallet-owner #17')
+  ).toBeInTheDocument()
+  expect(get).toHaveBeenCalledWith('/api/user/17')
+})
+
+it('sets an unlimited child quota through the root-only limit dialog and refreshes the detail', async () => {
+  await renderUsersList(false, { role: 100 })
+  await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Update User' })
+  expect(
+    await within(drawer).findByText('Lifetime quota limit')
+  ).toBeInTheDocument()
+  expect(
+    within(drawer).queryByRole('button', { name: 'Adjust Quota' })
+  ).not.toBeInTheDocument()
+  await userEvent.click(
+    await within(drawer).findByRole('button', { name: 'Edit limit' })
+  )
+  const limit = await screen.findByRole('dialog', { name: /Edit limit for/ })
+  await userEvent.click(
+    within(limit).getByRole('switch', { name: 'Unlimited Quota' })
+  )
+  await userEvent.click(within(limit).getByRole('button', { name: 'Save' }))
+  expect(api.put).toHaveBeenCalledWith('/api/user/2/subaccount-quota-limit', {
+    quota_limit: null,
+  })
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: /Edit limit for/ })
+    ).not.toBeInTheDocument()
+  )
+  expect(within(drawer).getByText('No quota limit')).toBeInTheDocument()
+  expect(api.put).toHaveBeenCalledTimes(1)
+})
+
+it('shows child quota read-only for ordinary administrators', async () => {
+  const get = await renderUsersList(false, { role: 10 })
+  await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Update User' })
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/api/user/2'))
+  expect(within(drawer).getByText('Lifetime quota limit')).toBeInTheDocument()
+  expect(
+    within(drawer).queryByRole('button', { name: 'Edit limit' })
+  ).not.toBeInTheDocument()
+  expect(
+    within(drawer).queryByRole('button', { name: 'Adjust Quota' })
+  ).not.toBeInTheDocument()
 })
 
 it('shows balance above usage on mobile cards in Chinese', async () => {

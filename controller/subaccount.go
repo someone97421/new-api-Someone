@@ -34,20 +34,22 @@ func CreateSubaccount(c *gin.Context) {
 	params := map[string]any{"success": false}
 	defer recordUserSecurityAudit(c, identity.UserID, "subaccount.create", params)
 	var request struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		QuotaLimit *int   `json:"quota_limit"`
 	}
-	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+	if err := common.DecodeJsonBody(c.Request.Body, &request); err != nil {
 		writeSubaccountError(c, model.ErrInvalidSubaccountInput)
 		return
 	}
-	child, err := model.CreateSubaccount(identity, request.Username, request.Password)
+	child, err := model.CreateSubaccount(identity, request.Username, request.Password, request.QuotaLimit)
 	if err != nil {
 		writeSubaccountError(c, err)
 		return
 	}
 	params["success"] = true
 	params["target_user_id"] = child.Id
+	params["quota_limit"] = request.QuotaLimit
 	common.ApiSuccess(c, child)
 }
 
@@ -71,6 +73,64 @@ func DisableSubaccount(c *gin.Context) {
 	}
 	params["success"] = true
 	common.ApiSuccess(c, nil)
+}
+
+func SetSubaccountQuotaLimit(c *gin.Context) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		writeSubaccountError(c, model.ErrSubaccountForbidden)
+		return
+	}
+	params := map[string]any{"success": false}
+	defer recordUserSecurityAudit(c, identity.UserID, "subaccount.quota_limit", params)
+	childID, limit, err := readSubaccountQuotaLimit(c)
+	if err != nil {
+		writeSubaccountError(c, err)
+		return
+	}
+	params["target_user_id"] = childID
+	if err := model.SetSubaccountQuotaLimit(identity, childID, limit); err != nil {
+		writeSubaccountError(c, err)
+		return
+	}
+	params["success"] = true
+	params["quota_limit"] = limit
+	common.ApiSuccess(c, nil)
+}
+
+func AdminSetSubaccountQuotaLimit(c *gin.Context) {
+	childID, limit, err := readSubaccountQuotaLimit(c)
+	if err != nil {
+		writeSubaccountError(c, err)
+		return
+	}
+	if err := model.AdminSetSubaccountQuotaLimit(c.GetInt("id"), childID, limit); err != nil {
+		writeSubaccountError(c, err)
+		return
+	}
+	recordManageAuditFor(c, childID, "user.subaccount_quota_limit", map[string]any{"quota_limit": limit})
+	common.ApiSuccess(c, nil)
+}
+
+func readSubaccountQuotaLimit(c *gin.Context) (int, *int, error) {
+	childID, err := strconv.Atoi(c.Param("id"))
+	var request struct {
+		Limit common.RawMessage `json:"quota_limit"`
+	}
+	var limit *int
+	if err != nil || childID <= 0 || common.DecodeJsonBody(c.Request.Body, &request) != nil || len(request.Limit) == 0 || common.Unmarshal(request.Limit, &limit) != nil {
+		return 0, nil, model.ErrInvalidSubaccountInput
+	}
+	return childID, limit, nil
+}
+
+func GetSubaccountBalance(c *gin.Context) {
+	balance, err := model.GetSubaccountBalance(c.GetInt("id"))
+	if err != nil {
+		writeSubaccountError(c, err)
+		return
+	}
+	common.ApiSuccess(c, balance)
 }
 
 func writeSubaccountError(c *gin.Context, err error) {

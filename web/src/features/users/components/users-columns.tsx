@@ -48,6 +48,7 @@ import {
 } from '../constants'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { ParentWalletLink } from './parent-wallet'
 import { UserQuotaCell } from './user-quota-cell'
 
 export function useUsersColumns(): ColumnDef<User>[] {
@@ -151,6 +152,9 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   <span className='shrink-0'>#{parent_id}</span>
                 </div>
               )}
+              {parent_id !== undefined && parent_id > 0 && (
+                <ParentWalletLink parentId={parent_id} />
+              )}
               {subaccount_count !== undefined && subaccount_count > 0 && (
                 <Link
                   from='/users/'
@@ -224,11 +228,25 @@ export function useUsersColumns(): ColumnDef<User>[] {
         header: `${t('Available Balance')} (${quotaUnit})`,
         cell: ({ row }) => {
           const user = row.original
+          if ((user.parent_id ?? 0) > 0) {
+            const balance = user.subaccount_balance
+            if (!balance) return <span>{t('Unavailable')}</span>
+            return (
+              <UserQuotaCell
+                remaining={balance.available_quota}
+                used={balance.used_quota}
+                quotaLimit={balance.quota_limit}
+              />
+            )
+          }
           return <UserQuotaCell remaining={user.quota} used={user.used_quota} />
         },
         size: 180,
         minSize: 160,
-        meta: { mobileOrder: 40 },
+        meta: {
+          mobileOrder: 40,
+          sortHint: t('Sorting uses individual wallet balances.'),
+        },
       },
       {
         accessorKey: 'group',

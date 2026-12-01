@@ -16,19 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { ParentWalletDrawer } from './components/parent-wallet'
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
 import { UsersPrimaryButtons } from './components/users-primary-buttons'
 import { UsersProvider, useUsers } from './components/users-provider'
 import { UsersTable } from './components/users-table'
 
+const route = getRouteApi('/_authenticated/users/')
+
 function UsersContent() {
   const { t } = useTranslation()
   const { open, setOpen, currentRow } = useUsers()
+  const isRoot = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
+  const walletUserId = route.useSearch({
+    select: (search) => (isRoot ? search.walletUserId : undefined),
+  })
+  const navigate = route.useNavigate()
+  const editUser = open === 'update' ? currentRow : null
 
   return (
     <>
@@ -43,11 +55,24 @@ function UsersContent() {
       </SectionPageLayout>
 
       <UsersMutateDrawer
-        open={open === 'create' || open === 'update'}
+        key={editUser?.id}
+        open={walletUserId === undefined && (open === 'create' || !!editUser)}
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
-        currentRow={open === 'update' ? currentRow || undefined : undefined}
+        currentRow={editUser ?? undefined}
       />
       <UsersDeleteDialog />
+      {walletUserId !== undefined && (
+        <ParentWalletDrawer
+          key={walletUserId}
+          userId={walletUserId}
+          onClose={() =>
+            void navigate({
+              search: (prev) => ({ ...prev, walletUserId: undefined }),
+              replace: true,
+            })
+          }
+        />
+      )}
     </>
   )
 }

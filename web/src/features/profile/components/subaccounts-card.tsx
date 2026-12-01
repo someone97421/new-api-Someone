@@ -14,22 +14,27 @@ import { LoadingState } from '@/components/loading-state'
 import { PasswordInput } from '@/components/password-input'
 import { SignOutDialog } from '@/components/sign-out-dialog'
 import { StatusBadge } from '@/components/status-badge'
+import { SubaccountLimitField } from '@/components/subaccount-limit-field'
+import { useSubaccountLimit } from '@/components/subaccount-limit-state'
+import { SubaccountQuota } from '@/components/subaccount-quota'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { TitledCard } from '@/components/ui/titled-card'
 import { useAccountSecurity } from '@/features/security/hooks/use-account-security'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { accountPasswordSchema } from '@/lib/password-policy'
 import { AuthOperationError } from '@/lib/secure-verification'
 
 import {
   changeSubaccount,
   listSubaccounts,
+  updateSubaccountQuotaLimit,
   type SubaccountAction,
 } from '../api'
 import type { Subaccount } from '../types'
+import { SubaccountLimitDialog } from './subaccount-limit-dialog'
 
 const createSchema = z.object({
   username: z
@@ -46,8 +51,10 @@ const createSchema = z.object({
 export function SubaccountsCard(props: { parentId: number }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const field = useSubaccountLimit(null)
   const [creating, setCreating] = useState(false)
   const [target, setTarget] = useState<Subaccount | null>(null)
+  const [limitTarget, setLimitTarget] = useState<Subaccount | null>(null)
   const [signOutOpen, setSignOutOpen] = useState(false)
   const security = useAccountSecurity()
   const list = useQuery({
@@ -59,28 +66,45 @@ export function SubaccountsCard(props: { parentId: number }) {
     defaultValues: { username: '', password: '' },
   })
 
-  async function submit(action: SubaccountAction) {
+  async function submit(
+    action:
+      | SubaccountAction
+      | { type: 'quota-limit'; id: number; limit: number | null }
+  ) {
     const result = await security.run(async (signal) => {
       try {
+        if (action.type === 'quota-limit') {
+          return await updateSubaccountQuotaLimit(
+            action.id,
+            action.limit,
+            signal
+          )
+        }
         return await changeSubaccount(action, signal)
       } catch (error) {
         const failure = AuthOperationError.from(error)
         if (!signal.aborted && failure.code === 'RECENT_LOGIN_REQUIRED') {
           form.resetField('password')
+          setLimitTarget(null)
           setTarget(null)
         }
         throw failure
       }
     })
     if (!result) return
-    form.reset()
-    setCreating(false)
-    setTarget(null)
-    toast.success(
-      action.type === 'create'
-        ? t('Subaccount created')
-        : t('Subaccount disabled')
-    )
+    if (action.type === 'quota-limit') {
+      setLimitTarget(null)
+      toast.success(t('Saved successfully'))
+    } else {
+      form.reset()
+      setCreating(false)
+      setTarget(null)
+      toast.success(
+        action.type === 'create'
+          ? t('Subaccount created')
+          : t('Subaccount disabled')
+      )
+    }
     await list.refetch()
   }
 
@@ -95,7 +119,11 @@ export function SubaccountsCard(props: { parentId: number }) {
             size='sm'
             variant='outline'
             disabled={security.pending}
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              field.setUnlimited(true)
+              field.setAmount('')
+              setCreating(true)
+            }}
           >
             {t('Create subaccount')}
           </Button>
@@ -120,9 +148,15 @@ export function SubaccountsCard(props: { parentId: number }) {
       {creating && (
         <form
           className='mb-4 grid gap-3 rounded-lg border p-4'
-          onSubmit={form.handleSubmit((data) =>
-            submit({ type: 'create', ...data })
-          )}
+          onSubmit={form.handleSubmit((data) => {
+            if (field.unlimited || field.valid) {
+              return submit({
+                type: 'create',
+                ...data,
+                quota_limit: field.limit,
+              })
+            }
+          })}
         >
           <div className='grid gap-3 sm:grid-cols-2'>
             <div className='grid content-start gap-2'>
@@ -174,6 +208,7 @@ export function SubaccountsCard(props: { parentId: number }) {
               )}
             </div>
           </div>
+          <SubaccountLimitField field={field} disabled={security.pending} />
           <div className='flex flex-wrap justify-end gap-2'>
             <Button
               type='button'
@@ -186,7 +221,10 @@ export function SubaccountsCard(props: { parentId: number }) {
             >
               {t('Cancel')}
             </Button>
-            <Button type='submit' disabled={security.pending}>
+            <Button
+              type='submit'
+              disabled={security.pending || (!field.unlimited && !field.valid)}
+            >
               {t('Create subaccount')}
             </Button>
           </div>
@@ -221,8 +259,22 @@ export function SubaccountsCard(props: { parentId: number }) {
                 </div>
                 <dl className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums'>
                   <div className='flex gap-1'>
+                    <dt>{t('Available Balance')}</dt>
+                    <dd>
+                      <SubaccountQuota value={account.available_quota} />
+                    </dd>
+                  </div>
+                  <div className='flex gap-1'>
+                    <dt>{t('Lifetime quota limit')}</dt>
+                    <dd>
+                      <SubaccountQuota value={account.quota_limit} />
+                    </dd>
+                  </div>
+                  <div className='flex gap-1'>
                     <dt>{t('Total Usage')}</dt>
-                    <dd>{formatQuota(account.used_quota)}</dd>
+                    <dd>
+                      <SubaccountQuota value={account.used_quota} />
+                    </dd>
                   </div>
                   <div className='flex gap-1'>
                     <dt>{t('API Requests')}</dt>
@@ -230,22 +282,45 @@ export function SubaccountsCard(props: { parentId: number }) {
                   </div>
                 </dl>
               </div>
-              {account.status === 1 && (
+              <div className='flex flex-wrap gap-2'>
                 <Button
                   size='sm'
                   variant='outline'
-                  aria-label={t('Disable {{username}}', {
+                  disabled={security.pending}
+                  aria-label={t('Edit limit for {{username}}', {
                     username: account.username,
                   })}
-                  disabled={security.pending}
-                  onClick={() => setTarget(account)}
+                  onClick={() => setLimitTarget(account)}
                 >
-                  {t('Disable')}
+                  {t('Edit limit')}
                 </Button>
-              )}
+                {account.status === 1 && (
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    aria-label={t('Disable {{username}}', {
+                      username: account.username,
+                    })}
+                    disabled={security.pending}
+                    onClick={() => setTarget(account)}
+                  >
+                    {t('Disable')}
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
+      )}
+      {limitTarget && (
+        <SubaccountLimitDialog
+          account={limitTarget}
+          pending={security.pending}
+          onClose={() => setLimitTarget(null)}
+          onSave={(limit) =>
+            submit({ type: 'quota-limit', id: limitTarget.id, limit })
+          }
+        />
       )}
       <ConfirmDialog
         open={!!target}
@@ -253,9 +328,12 @@ export function SubaccountsCard(props: { parentId: number }) {
           if (!open && !security.pending) setTarget(null)
         }}
         title={t('Disable subaccount')}
-        desc={t('Disable access for {{username}}?', {
-          username: target?.username,
-        })}
+        desc={t(
+          'Disable access for {{username}}? Contact an administrator to restore access.',
+          {
+            username: target?.username,
+          }
+        )}
         confirmText={t('Disable')}
         destructive
         isLoading={security.pending}

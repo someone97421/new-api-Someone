@@ -59,9 +59,15 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/verify":                    accessTokenAnyRule,
 
 	// router/api-router.go: /api/user (self)
-	"GET /api/user/sessions":                       accessTokenSessionRule,
-	"DELETE /api/user/sessions/:sid":               accessTokenSessionRule,
-	"POST /api/user/sessions/revoke-others":        accessTokenSessionRule,
+	"GET /api/user/sessions":                accessTokenSessionRule,
+	"DELETE /api/user/sessions/:sid":        accessTokenSessionRule,
+	"POST /api/user/sessions/revoke-others": accessTokenSessionRule,
+
+	"GET /api/user/self/subaccounts":                 accessTokenSessionRule,
+	"POST /api/user/self/subaccounts":                accessTokenSessionRule,
+	"POST /api/user/self/subaccounts/:id/disable":    accessTokenSessionRule,
+	"PUT /api/user/self/subaccounts/:id/quota-limit": accessTokenSessionRule,
+
 	"GET /api/user/self/groups":                    accessTokenScopeRule("profile:read"),
 	"GET /api/user/self":                           accessTokenScopeRule("profile:read"),
 	"GET /api/user/models":                         accessTokenScopeRule("profile:read"),
@@ -117,6 +123,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/":                                  accessTokenScopeRule("user:write"),
 	"POST /api/user/manage":                            accessTokenScopeRule("user:write"),
 	"PUT /api/user/":                                   accessTokenScopeRule("user:write"),
+	"PUT /api/user/:id/subaccount-quota-limit":         accessTokenScopeRule("user:write"),
 	"DELETE /api/user/:id":                             accessTokenScopeRule("user:write"),
 	"DELETE /api/user/:id/reset_passkey":               accessTokenScopeRule("user:write"),
 	"GET /api/user/2fa/stats":                          accessTokenScopeRule("user:read"),

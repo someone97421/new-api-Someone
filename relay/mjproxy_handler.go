@@ -19,6 +19,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -190,6 +191,16 @@ func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjo
 	return
 }
 
+func reserveMidjourneySharedWallet(c *gin.Context, info *relaycommon.RelayInfo, quota int) *dto.MidjourneyResponse {
+	if apiErr := service.PreConsumeBilling(c, quota, info); apiErr != nil {
+		if apiErr.GetErrorCode() == types.ErrorCodeInsufficientUserQuota || apiErr.GetErrorCode() == types.ErrorCodePreConsumeTokenQuotaFailed {
+			return service.MidjourneyErrorWrapper(constant.MjRequestError, "quota_not_enough")
+		}
+		return service.MidjourneyErrorWrapper(constant.MjRequestError, apiErr.Error())
+	}
+	return nil
+}
+
 func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyResponse {
 	var swapFaceRequest dto.SwapFaceRequest
 	err := common.UnmarshalBodyReusable(c, &swapFaceRequest)
@@ -212,18 +223,25 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(info.WalletUserID(), false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
+	if info.WalletUserID() != info.UserId {
+		if mjErr := reserveMidjourneySharedWallet(c, info, priceData.Quota); mjErr != nil {
+			return mjErr
 		}
-	}
-	info.UserQuota = userQuota
-	if userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
+		defer info.Billing.Refund(c)
+	} else {
+		userQuota, err := model.GetUserQuota(info.WalletUserID(), false)
+		if err != nil {
+			return &dto.MidjourneyResponse{
+				Code:        4,
+				Description: err.Error(),
+			}
+		}
+		info.UserQuota = userQuota
+		if userQuota-priceData.Quota < 0 {
+			return &dto.MidjourneyResponse{
+				Code:        4,
+				Description: "quota_not_enough",
+			}
 		}
 	}
 	requestURL := getMjRequestPath(c.Request.URL.String())
@@ -535,18 +553,29 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(relayInfo.WalletUserID(), false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
+	if relayInfo.WalletUserID() != relayInfo.UserId {
+		quota := 0
+		if consumeQuota {
+			quota = priceData.Quota
 		}
-	}
-	relayInfo.UserQuota = userQuota
-	if consumeQuota && userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
+		if mjErr := reserveMidjourneySharedWallet(c, relayInfo, quota); mjErr != nil {
+			return mjErr
+		}
+		defer relayInfo.Billing.Refund(c)
+	} else {
+		userQuota, err := model.GetUserQuota(relayInfo.WalletUserID(), false)
+		if err != nil {
+			return &dto.MidjourneyResponse{
+				Code:        4,
+				Description: err.Error(),
+			}
+		}
+		relayInfo.UserQuota = userQuota
+		if consumeQuota && userQuota-priceData.Quota < 0 {
+			return &dto.MidjourneyResponse{
+				Code:        4,
+				Description: "quota_not_enough",
+			}
 		}
 	}
 

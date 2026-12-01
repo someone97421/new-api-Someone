@@ -156,26 +156,50 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	return quota, nil
 }
 
+// ReserveRealtimeWalletQuota holds the cumulative cost of a shared-wallet
+// session. If reservation fails, the relay stops and still settles actual usage.
+func ReserveRealtimeWalletQuota(info *relaycommon.RelayInfo, usage *dto.RealtimeUsage) (int, error) {
+	quota, _ := realtimeUsageQuota(info, info.UpstreamModelName, usage)
+	before := info.Billing.GetPreConsumedQuota()
+	if err := info.Billing.ReserveBeforeSubmit(quota); err != nil {
+		return 0, err
+	}
+	return max(quota-before, 0), nil
+}
+
+func realtimeUsageQuota(info *relaycommon.RelayInfo, modelName string, usage *dto.RealtimeUsage) (int, *billingexpr.TieredResult) {
+	quotaInfo := QuotaInfo{
+		InputDetails: TokenDetails{
+			TextTokens:  usage.InputTokenDetails.TextTokens,
+			AudioTokens: usage.InputTokenDetails.AudioTokens,
+		},
+		OutputDetails: TokenDetails{
+			TextTokens:  usage.OutputTokenDetails.TextTokens,
+			AudioTokens: usage.OutputTokenDetails.AudioTokens,
+		},
+		ModelName:  modelName,
+		UsePrice:   info.PriceData.UsePrice,
+		ModelRatio: info.PriceData.ModelRatio,
+		GroupRatio: info.PriceData.GroupRatioInfo.GroupRatio,
+	}
+
+	if info.UserId != info.WalletUserID() {
+		quotaInfo.ModelPrice = info.PriceData.ModelPrice
+	}
+	quota, clamp := calculateAudioQuota(quotaInfo)
+	noteQuotaClamp(info, clamp)
+	if ok, quota, result := TryTieredSettle(info, billingexpr.TokenParams{
+		P: float64(usage.InputTokens), C: float64(usage.OutputTokens), Len: float64(usage.InputTokens),
+	}); ok {
+		return quota, result
+	}
+	return quota, nil
+}
+
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
 	usage *dto.RealtimeUsage, extraContent []*common.Message) {
 
-	var tieredResult *billingexpr.TieredResult
-	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
-		P:   float64(usage.InputTokens),
-		C:   float64(usage.OutputTokens),
-		Len: float64(usage.InputTokens),
-	})
-	if tieredOk {
-		tieredResult = tieredRes
-	}
-
 	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
-	textInputTokens := usage.InputTokenDetails.TextTokens
-	textOutTokens := usage.OutputTokenDetails.TextTokens
-
-	audioInputTokens := usage.InputTokenDetails.AudioTokens
-	audioOutTokens := usage.OutputTokenDetails.AudioTokens
-
 	tokenName := ctx.GetString("token_name")
 	completionRatio := decimal.NewFromFloat(ratio_setting.GetCompletionRatio(modelName))
 	audioRatio := decimal.NewFromFloat(ratio_setting.GetAudioRatio(relayInfo.OriginModelName))
@@ -186,26 +210,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	modelPrice := relayInfo.PriceData.ModelPrice
 	usePrice := relayInfo.PriceData.UsePrice
 
-	quotaInfo := QuotaInfo{
-		InputDetails: TokenDetails{
-			TextTokens:  textInputTokens,
-			AudioTokens: audioInputTokens,
-		},
-		OutputDetails: TokenDetails{
-			TextTokens:  textOutTokens,
-			AudioTokens: audioOutTokens,
-		},
-		ModelName:  modelName,
-		UsePrice:   usePrice,
-		ModelRatio: modelRatio,
-		GroupRatio: groupRatio,
-	}
-
-	quota, clamp := calculateAudioQuota(quotaInfo)
-	noteQuotaClamp(relayInfo, clamp)
-	if tieredOk {
-		quota = tieredQuota
-	}
+	quota, tieredResult := realtimeUsageQuota(relayInfo, modelName, usage)
 
 	totalTokens := usage.TotalTokens
 	var logContent []*common.Message
@@ -453,12 +458,7 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 		}
 	} else {
 		// Wallet
-		if quota > 0 {
-			err = model.DecreaseUserQuota(relayInfo.WalletUserID(), quota, false)
-		} else {
-			err = model.IncreaseUserQuota(relayInfo.WalletUserID(), -quota, false)
-		}
-		if err != nil {
+		if err := model.AdjustWalletQuota(relayInfo.UserId, relayInfo.WalletUserID(), quota); err != nil {
 			return result, err
 		}
 	}

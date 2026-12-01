@@ -116,15 +116,18 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+// taskAdjustFunding returns whether this caller applied the settlement.
+func taskAdjustFunding(task *model.Task, actualQuota int) (bool, error) {
+	delta := actualQuota - task.Quota
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		err := model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return err == nil, err
 	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(task.WalletUserID(), delta, false)
+	if task.WalletUserID() != task.UserId {
+		return task.SettleSubaccountWalletQuota(actualQuota)
 	}
-	return model.IncreaseUserQuota(task.WalletUserID(), -delta, false)
+	err := model.AdjustWalletQuota(task.UserId, task.UserId, delta)
+	return err == nil, err
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
@@ -271,9 +274,14 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	}
 
 	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	applied, err := taskAdjustFunding(task, 0)
+	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
+	}
+
+	if !applied {
+		return true
 	}
 
 	// 2. 退还令牌额度
@@ -298,11 +306,11 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		Other:     other,
 	})
 
-	// 5. 资金退款完成后再清除持久化标记。
-	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
 	task.Quota = 0
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("refund succeeded but clearing the task quota failed, task %s: %s", task.TaskID, err.Error()))
+	if taskIsSubscription(task) || task.WalletUserID() == task.UserId {
+		if writeErr := task.UpdateQuota(); writeErr != nil {
+			logger.LogError(ctx, common.LogText("refund succeeded but clearing the task quota failed, task %s: %s", task.TaskID, writeErr.Error()))
+		}
 	}
 	return true
 }
@@ -333,8 +341,13 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
+	applied, err := taskAdjustFunding(task, actualQuota)
+	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
+		return
+	}
+
+	if !applied {
 		return
 	}
 
@@ -342,8 +355,10 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	taskAdjustTokenQuota(ctx, task, quotaDelta)
 
 	task.Quota = actualQuota
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, common.LogText("failed to write back the settled task quota, task %s: %s", task.TaskID, err.Error()))
+	if taskIsSubscription(task) || task.WalletUserID() == task.UserId {
+		if writeErr := task.UpdateQuota(); writeErr != nil {
+			logger.LogError(ctx, common.LogText("failed to write back the settled task quota, task %s: %s", task.TaskID, writeErr.Error()))
+		}
 	}
 
 	// 提交阶段已经累计过一次请求；结算阶段只调整最终用量。

@@ -414,12 +414,24 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    user,
-	})
-	return
+	if user.ParentId > 0 {
+		rows, err := model.AdminUserRows([]*model.User{user})
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, rows[0])
+		return
+	}
+	if myRole == common.RoleRootUser && common.RedisEnabled {
+		quota, err := model.GetUserQuota(user.Id, false)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		user.Quota = quota
+	}
+	common.ApiSuccess(c, user)
 }
 
 type TransferAffQuotaRequest struct {
@@ -487,15 +499,13 @@ func GetSelf(c *gin.Context) {
 	}
 	responseData := buildSelfUserData(user)
 	if user.ParentId > 0 {
-		parent, err := model.GetUserCache(user.ParentId)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			common.ApiErrorT(c, "Please try again later.")
+		balance, err := model.GetSubaccountBalance(id)
+		if err != nil {
+			writeSubaccountError(c, err)
 			return
 		}
-		responseData["quota"] = 0
-		if parent != nil && parent.Status == common.UserStatusEnabled && parent.ParentId == 0 {
-			responseData["quota"] = parent.Quota
-		}
+		responseData["quota"] = balance.AvailableQuota
+		responseData["subaccount_balance"] = balance
 	}
 	// The authenticated role is loaded from GetUserCache. It should equal the
 	// row role, but use it for capabilities so GetSelf and login/refresh remain
@@ -675,8 +685,12 @@ func GetUserModels(c *gin.Context) {
 }
 
 func UpdateUser(c *gin.Context) {
-	var updatedUser model.User
-	err := common.DecodeJson(c.Request.Body, &updatedUser)
+	var request struct {
+		model.User
+		Quota *int `json:"quota"`
+	}
+	err := common.DecodeJson(c.Request.Body, &request)
+	updatedUser := request.User
 	if err != nil || updatedUser.Id == 0 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -703,6 +717,10 @@ func UpdateUser(c *gin.Context) {
 	myRole := c.GetInt("role")
 	if !canManageTargetRole(myRole, originUser.Role) {
 		common.ApiErrorT(c, "No permission to update users of same or higher permission level")
+		return
+	}
+	if originUser.ParentId > 0 && request.Quota != nil {
+		common.ApiError(c, model.ErrSubaccountIndependentWallet)
 		return
 	}
 	updatePassword := updatedUser.Password != ""

@@ -16,9 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { queryOptions } from '@tanstack/react-query'
+
+import { api, getSelf } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
+  UserWalletData,
   RedemptionRequest,
   PaymentRequest,
   AmountRequest,
@@ -44,6 +48,14 @@ import type {
 // ============================================================================
 // Wallet API Functions
 // ============================================================================
+
+export function walletProfileQuery(userId: number | undefined) {
+  return queryOptions({
+    queryKey: ['wallet', userId, 'self'],
+    queryFn: async (): Promise<UserWalletData> =>
+      requireServerSuccess(await getSelf()).data,
+  })
+}
 
 /**
  * Check if API response is successful

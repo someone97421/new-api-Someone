@@ -52,6 +52,14 @@ export const userSchema = z.object({
   aff_history_quota: z.number().optional(),
   inviter_id: z.number().optional(),
   parent_id: z.number().optional(),
+  subaccount_balance: z
+    .object({
+      available_quota: z.number(),
+      used_quota: z.number(),
+      quota_limit: z.number().nullable(),
+      occupied_quota: z.number(),
+    })
+    .optional(),
   parent_username: z.string().optional(),
   subaccount_count: z.number().optional(),
   linux_do_id: z.string().optional(),
@@ -126,7 +134,6 @@ export interface UserFormData {
   display_name: string
   password?: string
   role?: number // Only used when creating user
-  quota?: number // Only used when updating user
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
   admin_permissions?: AdminPermissionMatrix

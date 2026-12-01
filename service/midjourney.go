@@ -55,6 +55,9 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	}
 
 	task.Quota = quota
+	if relayInfo.Billing != nil && !relayInfo.IsPlayground && quota > 0 {
+		task.TokenId = relayInfo.TokenId
+	}
 	task.BillingChannelId = task.ChannelId
 	if relayInfo.ChannelMeta != nil && relayInfo.ChannelId > 0 {
 		task.BillingChannelId = relayInfo.ChannelId
@@ -72,6 +75,16 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 	}
 	if task == nil || task.Id == 0 {
 		return false, errors.New("Midjourney task must be persisted before billing")
+	}
+
+	if relayInfo.Billing != nil {
+		if err := relayInfo.Billing.Settle(task.Quota); err != nil {
+			return false, err
+		}
+		if task.Quota > 0 {
+			checkAndSendQuotaNotify(relayInfo, 0, task.Quota)
+		}
+		return true, nil
 	}
 
 	billingInfo := *relayInfo
@@ -104,7 +117,18 @@ func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason s
 		return true
 	}
 
-	if err := model.IncreaseUserQuota(task.WalletUserID(), quota, false); err != nil {
+	var err error
+	sharedWallet := task.WalletUserID() != task.UserId
+	if sharedWallet {
+		var applied bool
+		applied, err = task.RefundSubaccountWalletQuota()
+		if err == nil && !applied {
+			return true
+		}
+	} else {
+		err = model.IncreaseUserQuota(task.UserId, quota, false)
+	}
+	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund Midjourney user quota, task %s: %s", task.MjId, err.Error()))
 		return false
 	}
@@ -135,8 +159,10 @@ func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason s
 	})
 
 	task.Quota = 0
-	if err := task.UpdateBillingState(); err != nil {
-		logger.LogError(ctx, common.LogText("Midjourney refund succeeded but clearing the quota failed, task %s: %s", task.MjId, err.Error()))
+	if !sharedWallet {
+		if err := task.UpdateBillingState(); err != nil {
+			logger.LogError(ctx, common.LogText("Midjourney refund succeeded but clearing the quota failed, task %s: %s", task.MjId, err.Error()))
+		}
 	}
 	return true
 }

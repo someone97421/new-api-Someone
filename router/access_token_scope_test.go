@@ -67,7 +67,8 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
 
-	// API key authentication (TokenAuthReadOnly).
+	// API key authentication.
+	"GET /api/usage/subaccount/balance",
 	"GET /api/usage/token/",
 	"GET /api/log/token",
 }

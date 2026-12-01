@@ -17,9 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, BarChart3, WalletCards } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
+import { SubaccountQuota } from '@/components/subaccount-quota'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Card, CardContent } from '@/components/ui/card'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
@@ -86,16 +88,22 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
   const roleLabel = getRoleLabel(profile.role)
   const stats: {
     label: string
-    value: string
+    value: ReactNode
     description: string
     icon: typeof WalletCards
     tone: IconBadgeTone
   }[] = [
     {
-      label: profile.is_subaccount ? t('Wallet') : t('Current Balance'),
-      value: profile.is_subaccount
-        ? t('Shared wallet')
-        : formatQuota(profile.quota),
+      label: profile.is_subaccount
+        ? t('Available Balance')
+        : t('Current Balance'),
+      value: profile.is_subaccount ? (
+        <SubaccountQuota
+          value={profile.subaccount_balance?.available_quota ?? profile.quota}
+        />
+      ) : (
+        formatQuota(profile.quota)
+      ),
       description: profile.is_subaccount
         ? t('Usage is charged to the parent wallet.')
         : t('Remaining quota'),
@@ -179,7 +187,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
                 </div>
               </div>
 
-              <div className='text-foreground mt-1.5 truncate font-mono text-lg font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl'>
+              <div className='text-foreground mt-1.5 font-mono text-lg font-bold tracking-tight wrap-anywhere tabular-nums sm:mt-2 sm:text-2xl'>
                 {item.value}
               </div>
               <div className='text-muted-foreground/60 mt-1 hidden text-xs md:block'>

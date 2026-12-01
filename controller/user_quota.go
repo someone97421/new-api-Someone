@@ -56,6 +56,9 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		case errors.Is(err, model.ErrUserQuotaPermission):
 			params["failure_reason"] = "permission_denied"
 			common.ApiErrorT(c, "No permission to update users of same or higher permission level")
+		case errors.Is(err, model.ErrSubaccountIndependentWallet):
+			params["failure_reason"] = "subaccount_independent_wallet"
+			common.ApiError(c, err)
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			params["failure_reason"] = "target_not_found"
 			common.ApiErrorT(c, "User does not exist")

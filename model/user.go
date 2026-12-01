@@ -79,6 +79,8 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 type User struct {
 	Id                   int                        `json:"id"`
 	ParentId             int                        `json:"-" gorm:"not null;default:0;index"`
+	SubaccountQuotaLimit *int64                     `json:"-" gorm:"type:bigint;column:subaccount_quota_limit"`
+	SubaccountQuotaUsed  *int64                     `json:"-" gorm:"type:bigint;column:subaccount_quota_used"`
 	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
 	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
 	HasPassword          bool                       `json:"-" gorm:"-:all"`

@@ -20,22 +20,21 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { getSelf } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { walletProfileQuery } from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
+import { SubaccountWalletCard } from './components/subaccount-wallet-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
 import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
@@ -68,11 +67,7 @@ interface WalletProps {
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
   const userId = useAuthStore((s) => s.auth.user?.id)
-  const profile = useQuery({
-    queryKey: ['wallet', userId, 'self'],
-    queryFn: async (): Promise<UserWalletData> =>
-      requireServerSuccess(await getSelf()).data,
-  })
+  const profile = useQuery(walletProfileQuery(userId))
   if (profile.data && !profile.data.is_subaccount) {
     return (
       <PersonalWallet
@@ -92,12 +87,12 @@ export function Wallet(props: WalletProps) {
         {profile.isError && (
           <ErrorState onRetry={() => void profile.refetch()} />
         )}
-        {profile.data?.is_subaccount && (
-          <EmptyState
-            title={t('Shared wallet')}
-            description={t('Usage is charged to the parent wallet.')}
-          />
-        )}
+        {profile.data?.is_subaccount &&
+          (profile.data.subaccount_balance ? (
+            <SubaccountWalletCard balance={profile.data.subaccount_balance} />
+          ) : (
+            <ErrorState onRetry={() => void profile.refetch()} />
+          ))}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

@@ -28,6 +28,7 @@ const usersSearchSchema = z.object({
   pageSize: z.number().optional().catch(undefined),
   filter: z.string().optional().catch(''),
   parentId: z.number().int().positive().optional().catch(undefined),
+  walletUserId: z.number().int().positive().optional().catch(undefined),
   status: z
     .array(z.enum(['-1', '1', '2']))
     .optional()

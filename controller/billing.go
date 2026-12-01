@@ -26,9 +26,17 @@ func GetSubscription(c *gin.Context) {
 		if payerID == 0 {
 			payerID = userId
 		}
-		remainQuota, err = model.GetUserQuota(payerID, false)
-		if err == nil {
-			usedQuota, err = model.GetUserUsedQuota(userId)
+		if payerID != userId {
+			var balance *model.SubaccountBalance
+			balance, err = model.GetSubaccountBalance(userId)
+			if err == nil {
+				remainQuota, usedQuota = balance.AvailableQuota, balance.UsedQuota
+			}
+		} else {
+			remainQuota, err = model.GetUserQuota(payerID, false)
+			if err == nil {
+				usedQuota, err = model.GetUserUsedQuota(userId)
+			}
 		}
 	}
 	if expiredTime <= 0 {

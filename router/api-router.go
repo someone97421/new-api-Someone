@@ -101,6 +101,7 @@ func SetApiRouter(router *gin.Engine) {
 				subaccountRoute := selfRoute.Group("/self/subaccounts")
 				subaccountRoute.GET("", controller.ListSubaccounts)
 				subaccountRoute.POST("", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("subaccount"), anonymousRequestBodyLimit, controller.CreateSubaccount)
+				subaccountRoute.PUT("/:id/quota-limit", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("subaccount"), anonymousRequestBodyLimit, controller.SetSubaccountQuotaLimit)
 				subaccountRoute.POST("/:id/disable", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("subaccount"), controller.DisableSubaccount)
 				selfRoute.GET("/models", controller.GetUserModels)
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
@@ -154,6 +155,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
 			}
 
+			userRoute.PUT("/:id/subaccount-quota-limit", middleware.RootAuth(), anonymousRequestBodyLimit, controller.AdminSetSubaccountQuotaLimit)
 			adminRoute := userRoute.Group("/")
 			adminRoute.Use(middleware.AdminAuth())
 			{
@@ -312,6 +314,7 @@ func SetApiRouter(router *gin.Engine) {
 		usageRoute := apiRouter.Group("/usage")
 		usageRoute.Use(middleware.CORS(), middleware.CriticalRateLimit())
 		{
+			usageRoute.GET("/subaccount/balance", middleware.DisableCache(), middleware.TokenAuth(), controller.GetSubaccountBalance)
 			tokenUsageRoute := usageRoute.Group("/token")
 			tokenUsageRoute.Use(middleware.TokenAuthReadOnly())
 			{

@@ -174,6 +174,19 @@ export async function adjustUserQuota(
   return res.data
 }
 
+export async function updateSubaccountQuotaLimit(
+  id: number,
+  quotaLimit: number | null
+): Promise<void> {
+  const res = await api.put<ApiResponse>(
+    `/api/user/${id}/subaccount-quota-limit`,
+    {
+      quota_limit: quotaLimit,
+    }
+  )
+  requireServerSuccess(res.data)
+}
+
 /**
  * Reset user's Passkey registration; requires an `admin.user.passkey.reset` proof
  */

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { SubaccountBalance } from '@/features/wallet/types'
 import type { UserPermissions } from '@/stores/auth-store'
 
 // ============================================================================
@@ -36,6 +37,7 @@ export interface ApiResponse<T = unknown> {
  */
 export interface UserProfile {
   is_subaccount?: boolean
+  subaccount_balance?: SubaccountBalance
   has_password?: boolean
   permissions?: UserPermissions
   /** User ID */
@@ -91,7 +93,8 @@ export interface UserProfile {
 export type Subaccount = Pick<
   UserProfile,
   'id' | 'username' | 'status' | 'used_quota' | 'request_count'
->
+> &
+  Pick<SubaccountBalance, 'quota_limit' | 'available_quota'>
 
 /**
  * Notification type

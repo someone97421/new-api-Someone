@@ -58,8 +58,27 @@ export async function listSubaccounts(
   return requireServerSuccess(data).data ?? []
 }
 
+export async function updateSubaccountQuotaLimit(
+  id: number,
+  quotaLimit: number | null,
+  signal: AbortSignal
+): Promise<AccountSecurityResult> {
+  const { data } = await api.put<ApiResponse>(
+    `${subaccountsUrl}/${id}/quota-limit`,
+    { quota_limit: quotaLimit },
+    { ...authRequestOptions, singleUseAuthorization: true, signal }
+  )
+  requireServerSuccess(data)
+  return {}
+}
+
 export type SubaccountAction =
-  | { type: 'create'; username: string; password: string }
+  | {
+      type: 'create'
+      username: string
+      password: string
+      quota_limit: number | null
+    }
   | { type: 'disable'; id: number }
 
 export async function changeSubaccount(
@@ -70,7 +89,11 @@ export async function changeSubaccount(
   const { data } = await api.post<ApiResponse>(
     create ? subaccountsUrl : `${subaccountsUrl}/${action.id}/disable`,
     create
-      ? { username: action.username, password: action.password }
+      ? {
+          username: action.username,
+          password: action.password,
+          quota_limit: action.quota_limit,
+        }
       : undefined,
     {
       ...authRequestOptions,

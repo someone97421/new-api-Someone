@@ -98,7 +98,7 @@ func creditTopUpQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[st
 	updateFields["quota"] = gorm.Expr("quota + ?", creditedQuota)
 
 	result := tx.Model(&User{}).
-		Where("id = ? AND quota <= ?", userId, maxCurrentQuota).
+		Where("id = ? AND parent_id = ? AND quota <= ?", userId, 0, maxCurrentQuota).
 		Updates(updateFields)
 	if result.Error != nil {
 		return result.Error
@@ -107,12 +107,12 @@ func creditTopUpQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[st
 		return nil
 	}
 
-	var count int64
-	if err := tx.Model(&User{}).Where("id = ?", userId).Count(&count).Error; err != nil {
+	var user User
+	if err := tx.Select("parent_id").Where("id = ?", userId).Take(&user).Error; err != nil {
 		return err
 	}
-	if count == 0 {
-		return gorm.ErrRecordNotFound
+	if user.ParentId > 0 {
+		return ErrSubaccountIndependentWallet
 	}
 	return ErrTopUpQuotaLimitExceeded
 }

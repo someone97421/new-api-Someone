@@ -27,6 +27,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 type UserQuotaCellProps = {
   remaining: number
   used: number
+  quotaLimit?: number | null
 }
 
 export function UserQuotaCell(props: UserQuotaCellProps) {
@@ -35,7 +36,17 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
 
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
-  const hasQuota = props.remaining !== 0 || props.used !== 0
+  const hasQuota =
+    props.quotaLimit !== undefined || props.remaining !== 0 || props.used !== 0
+  let formattedLimit: string | undefined
+  if (props.quotaLimit === null) {
+    formattedLimit = t('No quota limit')
+  } else if (props.quotaLimit !== undefined) {
+    formattedLimit = formatQuotaWithCurrency(props.quotaLimit, {
+      showSymbol: false,
+    })
+  }
+  const limitLabel = t('Lifetime quota limit')
   const formattedRemaining = formatQuotaWithCurrency(props.remaining, {
     showSymbol: false,
   })
@@ -48,12 +59,21 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
       title={`${t('Quota')} (${quotaUnit})`}
       triggerLabel={
         hasQuota
-          ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
+          ? [
+              `${t('Available Balance')} ${formattedRemaining}`,
+              `${t('Used amount')} ${formattedUsed}`,
+              ...(formattedLimit === undefined
+                ? []
+                : [`${limitLabel} ${formattedLimit}`]),
+            ].join('; ')
           : t('No Quota')
       }
       details={[
         { label: t('Available Balance'), value: formattedRemaining },
         { label: t('Total Used'), value: formattedUsed },
+        ...(formattedLimit === undefined
+          ? []
+          : [{ label: limitLabel, value: formattedLimit }]),
       ]}
     >
       {hasQuota ? (
@@ -73,6 +93,14 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
             <span>{t('Used amount')}</span>
             <span>{formattedUsed}</span>
           </span>
+          {formattedLimit !== undefined && (
+            <span
+              data-table-text='secondary'
+              className='text-muted-foreground text-xs font-normal'
+            >
+              {limitLabel}: {formattedLimit}
+            </span>
+          )}
         </span>
       ) : (
         <StatusBadge
