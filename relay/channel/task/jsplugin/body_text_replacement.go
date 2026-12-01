@@ -2,7 +2,6 @@ package jsplugin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pluginkit"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -78,12 +78,11 @@ func (a *TaskAdaptor) decodeChannelRequest(c *gin.Context, info *relaycommon.Rel
 	}
 	var (
 		request pluginruntime.RouteRequestContext
-		hook    string
-		path    []string
-		ctx     map[string]any
+		decoded pluginkit.DecodedRequest
 		err     error
 	)
 	policy := info.ChannelSetting.BodyTextReplacement
+	decodeCtx := context.WithoutCancel(c.Request.Context())
 	if value, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists {
 		pinned, ok := value.(pluginruntime.PinnedEndpoint)
 		if !ok || pinned.Plugin != a.plugin {
@@ -99,7 +98,7 @@ func (a *TaskAdaptor) decodeChannelRequest(c *gin.Context, info *relaycommon.Rel
 			return invalid(err)
 		}
 		protocol.RouteRequestContext = request
-		if pinned.Protocol == pluginruntime.ProtocolOpenAIImage && info.ChannelMeta != nil && len(info.ParamOverride) > 0 {
+		if pinned.Protocol == pluginruntime.ProtocolOpenAIImage {
 			protocol, err = applyImageProtocolParamOverride(protocol, info)
 			if err != nil {
 				taskErr := service.TaskErrorWrapperLocal(err, "channel_param_override_invalid", http.StatusBadRequest)
@@ -114,8 +113,7 @@ func (a *TaskAdaptor) decodeChannelRequest(c *gin.Context, info *relaycommon.Rel
 			c.Set(pluginruntime.ContextKeyEffectiveImageRequest, protocol)
 		}
 		protocol.UpstreamModel = info.UpstreamModelName
-		ctx = protocol.JSValueFor(a.plugin.Meta)
-		hook, path = "protocols", []string{pinned.Protocol, "decodeRequest"}
+		decoded, err = a.plugin.CallProtocolDecode(decodeCtx, 0, pinned.Protocol, protocol)
 	} else if value, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
 		if policy == nil || !policy.Enabled || len(policy.Rules) == 0 {
 			return nil
@@ -134,19 +132,15 @@ func (a *TaskAdaptor) decodeChannelRequest(c *gin.Context, info *relaycommon.Rel
 		if err != nil {
 			return invalid(err)
 		}
-		ctx = request.JSValueFor(a.plugin.Meta)
-		hook, path = "native", []string{pinned.Route.Decode}
+		decoded, err = a.plugin.CallRouteDecode(decodeCtx, 0, pinned.Route.Decode, request)
 	} else {
 		return nil
 	}
-	value, text, err := a.plugin.Engine.CallPathWithMemberJSON(
-		context.WithoutCancel(c.Request.Context()), 0, a.plugin.Meta.JSONTextMember("requestBody"), hook, path, ctx,
-	)
 	if err != nil {
 		return invalid(err)
 	}
-	resolved, ok := value.(map[string]any)
-	if !ok || resolved["kind"] != "submit" {
+	resolved := decoded.Result
+	if resolved["kind"] != "submit" {
 		return invalid(fmt.Errorf("final task plugin decoder must return a submit intent"))
 	}
 	model, ok := resolved["model"].(string)
@@ -184,7 +178,7 @@ func (a *TaskAdaptor) decodeChannelRequest(c *gin.Context, info *relaycommon.Rel
 		body = replacement
 	}
 	c.Set("task_request", body)
-	c.Set(pluginruntime.ContextKeyRequestBodyText, json.RawMessage(text))
+	c.Set(pluginruntime.ContextKeyRequestBodyText, decoded.RequestBodyText)
 	if action, ok := resolved["action"].(string); ok && strings.TrimSpace(action) != "" {
 		c.Set("task_action", action)
 		info.Action = action

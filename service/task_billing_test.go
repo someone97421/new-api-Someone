@@ -1824,7 +1824,11 @@ func TestTaskSettlementAndFailureUsePersistedWallet(t *testing.T) {
 	const actorID, payerID, tokenID, missingChannel = 71, 72, 73, 74
 	const actorQuota, payerQuota, tokenQuota = 100, 5000, 4000
 	const reserved, settled = 200, 300
-	seedUser(t, actorID, actorQuota)
+	occupied := int64(reserved)
+	require.NoError(t, model.DB.Create(&model.User{
+		Id: actorID, ParentId: payerID, Username: "task_wallet_actor", AffCode: "task-actor",
+		Quota: actorQuota, SubaccountQuotaUsed: &occupied,
+	}).Error)
 	require.NoError(t, model.DB.Create(&model.User{Id: payerID, Username: "task_wallet_payer", AffCode: "task-payer", Quota: payerQuota - reserved}).Error)
 	seedToken(t, tokenID, actorID, "sk-task-wallet", tokenQuota-reserved)
 	seedChargedAccounting(t, actorID, missingChannel, tokenID, reserved, 1)
@@ -1842,6 +1846,7 @@ func TestTaskSettlementAndFailureUsePersistedWallet(t *testing.T) {
 	var stored model.Task
 	require.NoError(t, model.DB.First(&stored, task.ID).Error)
 	assert.Equal(t, actorID, stored.UserId)
+	require.Equal(t, payerID, stored.PrivateData.WalletPayerId)
 	RecalculateTaskQuota(ctx, &stored, settled, common.NewMessage("adaptor adjustment"))
 	assert.Equal(t, payerQuota-settled, getUserQuota(t, payerID))
 	assert.Equal(t, actorQuota, getUserQuota(t, actorID))

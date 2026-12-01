@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -219,6 +220,8 @@ func TestSubaccountManagementAuthorization(t *testing.T) {
 
 func TestAdminUserSubaccountHierarchy(t *testing.T) {
 	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	require.NoError(t, authz.Init(db))
 	parent := model.User{Username: "family-parent", AffCode: "family-parent", Role: common.RoleAdminUser, Quota: 100}
 	other := model.User{Username: "other-parent", AffCode: "other-parent"}
 	require.NoError(t, db.Create(&parent).Error)

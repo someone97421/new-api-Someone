@@ -64,6 +64,11 @@ func TestHailuoUsageProfilesPerModel(t *testing.T) {
 			resolutions: []string{"768P", "2K"},
 		},
 		{
+			models:      []string{"minimax-h3-max"},
+			fields:      []string{"input_images", "input_video_seconds", "resolution", "seconds"},
+			resolutions: []string{"480P", "768P"},
+		},
+		{
 			models:      []string{"MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"},
 			fields:      []string{"resolution", "seconds"},
 			resolutions: []string{"768P", "1080P"},
@@ -326,6 +331,71 @@ func TestHailuoH3BuildSubmitRequest(t *testing.T) {
 	}
 }
 
+func TestHailuoAndLovartShareH3Max(t *testing.T) {
+	const modelID = "minimax-h3-max"
+	const vendorModel = "MiniMax-H3-Max"
+	generation := jsplugin.DefaultRegistry.Generation()
+	candidates := generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", modelID)
+	providers := make(map[string]*jsplugin.LoadedPlugin, len(candidates))
+	for _, candidate := range candidates {
+		providers[candidate.Plugin.Meta.Key] = candidate.Plugin
+	}
+	require.Contains(t, providers, "hailuo")
+	require.Contains(t, providers, "lovart")
+	request := jsplugin.ProtocolRequestContext{
+		Protocol: "openai_video", Model: modelID,
+		RouteRequestContext: jsplugin.RouteRequestContext{Body: map[string]any{
+			"kind": "json", "value": map[string]any{"model": modelID, "prompt": "p", "seconds": 5, "resolution": "480P"},
+		}},
+	}
+	for _, plugin := range []*jsplugin.LoadedPlugin{providers["hailuo"], providers["lovart"]} {
+		t.Run(plugin.Meta.Key, func(t *testing.T) {
+			decoded, err := plugin.CallProtocolDecode(t.Context(), 0, request.Protocol, request)
+			require.NoError(t, err)
+			require.Equal(t, modelID, decoded.Result["model"])
+			driver := map[string]any{"model": modelID, "upstreamModel": modelID, "requestBody": decoded.Result["requestBody"],
+				"action": decoded.Result["action"], "baseUrl": "https://provider.example", "apiKey": "test-key"}
+			descriptor, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", driver)
+			require.NoError(t, err)
+			if plugin.Meta.Key == "lovart" {
+				assert.Contains(t, descriptor.URL, "/api/tasks")
+				require.NotEmpty(t, descriptor.Parts)
+				assert.Equal(t, "generatorName", descriptor.Parts[0].Name)
+				assert.Equal(t, "minimax/minimax-h3-max", descriptor.Parts[0].Value)
+				return
+			}
+			assert.Equal(t, "https://provider.example/v2/video_generation", descriptor.URL)
+			body := decodePluginValue(t, descriptor.Body)
+			assert.Equal(t, vendorModel, body["model"])
+			assert.Equal(t, float64(5), body["duration"])
+			assert.Equal(t, "480P", body["resolution"])
+			facts := callHailuoHook(t, plugin, "extractUsage", driver)
+			assert.Equal(t, body["duration"], facts["seconds"])
+			assert.Equal(t, body["resolution"], facts["resolution"])
+		})
+	}
+	plugin := providers["hailuo"]
+	native, ok := generation.LookupDeclaredRoute(http.MethodPost, "/hailuo/v2/video_generation")
+	require.True(t, ok)
+	require.Contains(t, native.Route.Models, modelID)
+	for _, spelling := range []string{modelID, vendorModel} {
+		t.Run("native/"+spelling, func(t *testing.T) {
+			body := map[string]any{"model": spelling, "duration": 5, "resolution": "480P", "aigc_watermark": false,
+				"content": []any{map[string]any{"type": "text", "text": "p"}}}
+			decoded, err := plugin.CallRouteDecode(t.Context(), 0, native.Route.Decode, jsplugin.RouteRequestContext{Body: map[string]any{"kind": "json", "value": body}})
+			require.NoError(t, err)
+			require.Equal(t, modelID, decoded.Result["model"])
+			driver := map[string]any{"model": modelID, "upstreamModel": spelling, "requestBody": decoded.Result["requestBody"],
+				"baseUrl": "https://provider.example", "apiKey": "test-key"}
+			descriptor, err := plugin.CallRequestDescriptor(t.Context(), "buildSubmitRequest", driver)
+			require.NoError(t, err)
+			assert.Equal(t, "https://provider.example/v2/video_generation", descriptor.URL)
+			body["model"] = vendorModel
+			assert.Equal(t, decodePluginValue(t, body), decodePluginValue(t, descriptor.Body))
+		})
+	}
+}
+
 // Every MiniMax-H3 request bound is rejected before the upstream call, so an
 // out-of-range duration can never reach quota calculation as a billing fact.
 func TestHailuoH3RejectsOutOfContractRequests(t *testing.T) {
@@ -396,6 +466,21 @@ func TestHailuoH3RejectsOutOfContractRequests(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", hailuoH3SubmitContext(testCase.request))
+			require.ErrorContains(t, err, testCase.wantErr)
+		})
+	}
+	for _, testCase := range []struct {
+		name    string
+		request map[string]any
+		wantErr string
+	}{
+		{"H3-Max duration below its minimum", map[string]any{"prompt": "p", "duration": 4}, "MiniMax-H3-Max duration must be an integer between 5 and 15"},
+		{"H3-Max does not render 2K", map[string]any{"prompt": "p", "size": "2K"}, "MiniMax-H3-Max resolution must be 480P or 768P"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := hailuoH3SubmitContext(testCase.request)
+			ctx["upstreamModel"] = "MiniMax-H3-Max"
+			_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
 			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
@@ -526,6 +611,14 @@ func TestHailuoExtractUsageFacts(t *testing.T) {
 		}}, map[string]any{
 			"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(15),
 		}},
+		{"H3-Max 480P", "MiniMax-H3-Max", map[string]any{"prompt": "p", "duration": 5, "size": "480P"}, map[string]any{
+			"seconds": float64(5), "resolution": "480P", "input_images": float64(0), "input_video_seconds": float64(0),
+		}},
+		{"H3-Max native body reserves an unreadable resolution at its dearest", "MiniMax-H3-Max", map[string]any{"vendorBody": map[string]any{
+			"model": "MiniMax-H3-Max", "duration": 5, "resolution": "2K", "content": []any{map[string]any{"type": "text", "text": "p"}},
+		}}, map[string]any{
+			"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0),
+		}},
 		{"legacy model", "MiniMax-Hailuo-2.3", map[string]any{"prompt": "p", "duration": 10}, map[string]any{
 			"seconds": float64(10), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0),
 		}},
@@ -556,6 +649,11 @@ func TestHailuoH3CompletionUsageFacts(t *testing.T) {
 			name: "zero actual usage is retained for settlement",
 			body: `{"task":{"id":"1","status":"succeeded","resolution":"768P","usage":{"output_seconds":4,"input_seconds":0,"input_image_count":0}}}`,
 			want: map[string]any{"seconds": float64(4), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0)},
+		},
+		{
+			name: "H3-Max settles at 480P",
+			body: `{"task":{"id":"1","status":"succeeded","resolution":"480P","usage":{"output_seconds":5,"input_seconds":0,"input_image_count":0}}}`,
+			want: map[string]any{"seconds": float64(5), "resolution": "480P", "input_images": float64(0), "input_video_seconds": float64(0)},
 		},
 		{
 			name: "zero output cannot erase the submission reservation",
