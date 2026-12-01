@@ -385,3 +385,52 @@ func TestRHReverseExtendsWithOnlyModelID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, rhReverseObject(t, value)["parts"], map[string]any{"name": "modelKey", "value": "future-image"})
 }
+
+func TestRHReverseModel3DDelivery(t *testing.T) {
+	plugin := rhReversePlugin(t)
+	ctx := map[string]any{
+		"model": "meshy6", "baseUrl": "http://rh.example/native", "apiKey": "key",
+		"body": map[string]any{"kind": "json", "value": map[string]any{
+			"input":          []any{map[string]any{"type": "input_image", "image_url": "https://example.com/front.png"}},
+			"referenceSlots": []string{"imageUrl"}, "modelParams": map[string]any{"shouldTexture": false},
+		}},
+	}
+	value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_responses", "decodeRequest"}, ctx)
+	require.NoError(t, err)
+	intent := rhReverseObject(t, value)
+	assert.Equal(t, "generate_model3d", intent["action"])
+	ctx["action"], ctx["requestBody"] = intent["action"], intent["requestBody"]
+	value, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+	require.NoError(t, err)
+	parts := rhReverseObject(t, value)["parts"]
+	assert.Contains(t, parts, map[string]any{"name": "modelKey", "value": "meshy6-image-canvas"})
+	assert.Contains(t, parts, map[string]any{"name": "referenceSlots", "value": `["imageUrl"]`})
+	assert.Contains(t, parts, map[string]any{"name": "modelParams", "value": `{"shouldTexture":false}`})
+	value, err = plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"model_count": float64(1)}, rhReverseObject(t, value))
+
+	body := map[string]any{"id": "private", "status": "success", "outputUrl": "http://rh.example/native/api/results/private?result_token=example", "outputType": "glb"}
+	value, err = plugin.Engine.Call(t.Context(), "parseTaskResult", ctx, body)
+	require.NoError(t, err)
+	assert.Equal(t, "SUCCESS", rhReverseObject(t, value)["status"])
+	task := map[string]any{"status": "SUCCESS", "action": intent["action"], "data": body}
+	artifacts, err := plugin.CallListArtifacts(t.Context(), task)
+	require.NoError(t, err)
+	require.Len(t, artifacts, 1)
+	assert.Equal(t, "file", artifacts[0].Type)
+	assert.Equal(t, "model/gltf-binary", artifacts[0].MimeType)
+	ctx["artifactKey"], ctx["upstreamTaskId"], ctx["data"] = artifacts[0].Key, "private", body
+	ctx["clientRequest"] = map[string]any{"method": "HEAD"}
+	value, err = plugin.Engine.Call(t.Context(), "buildContentRequest", ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"url": "http://rh.example/native/api/results/private", "method": "GET", "headers": map[string]any{"X-API-Key": "key"}}, rhReverseObject(t, value))
+
+	const signed = "https://gateway.example/v1/tasks/public/artifacts/model3d/content?token=example"
+	ctx["artifacts"] = map[string]any{"model3d": map[string]any{"url": signed, "type": "file"}}
+	value, err = plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_responses", "renderFinal"}, ctx, task)
+	require.NoError(t, err)
+	encoded, err := common.Marshal(value)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), signed)
+}

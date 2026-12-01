@@ -5,11 +5,15 @@ const IMAGE_ALIASES = {
   "nano-banana-2.1": "vertex/nano-banana-2-1",
   "nano-banana-pro": "vertex/anon-bob",
   "flux-3-image": "bfl/flux-3-image",
+  "gpt-image-2": "openai/gpt-image-2",
   "gpt-image-2.5-flare": "openai/gpt-image-2-5-flare",
   "gpt-image-2.5-sunburst": "openai/gpt-image-2-5-sunburst",
+  "gpt-image-2.6-flare": "openai/gpt-image-2-6-flare",
+  "gpt-image-2.6-sunburst": "openai/gpt-image-2-6-sunburst",
   "qwen-image-3.0": "qwenimage/qwen-image-3-0",
   "qwen-image-3.0-pro": "qwenimage/qwen-image-3-0-pro",
   "seedream-5.0-pro": "seedream/seedream-5-0-pro",
+  "seedream-5.5": "seedream/seedream-5-5",
   "luma-uni-1": "luma/uni-1",
   "luma-uni-1-max": "luma/uni-1-max",
 };
@@ -18,6 +22,7 @@ const VIDEO_ALIASES = {
   "seedance-2.0-fast": "seedance/seedance-2-0-fast",
   "seedance-2.0-mini": "seedance/seedance-2-0-mini",
   "seedance-2.5": "seedance/seedance-2-5",
+  "seedance-2.5-flash": "seedance/seedance-2-5-flash",
   "kling-3.0": "kling/kling-v3",
   "kling-3.0-omni": "kling/kling-v3-omni",
   "kling-4.0": "kling/kling-v4",
@@ -33,6 +38,23 @@ const IMAGE_MODELS = Object.values(IMAGE_ALIASES);
 const VIDEO_MODELS = Array.from(new Set(Object.values(VIDEO_ALIASES)));
 const IMAGE_IDS = IMAGE_MODELS.concat(Object.keys(IMAGE_ALIASES));
 const VIDEO_IDS = VIDEO_MODELS.concat(Object.keys(VIDEO_ALIASES));
+const VIDEO_SPECS = {
+  "seedance/seedance-2-0": { min: 4, max: 15, resolutions: ["480p", "720p", "1080p", "4k"] },
+  "seedance/seedance-2-0-fast": { min: 4, max: 15, resolutions: ["480p", "720p"] },
+  "seedance/seedance-2-0-mini": { min: 4, max: 15, resolutions: ["480p", "720p"] },
+  "seedance/seedance-2-5": { min: 4, max: 30, resolutions: ["480p", "720p", "1080p", "4k"] },
+  "seedance/seedance-2-5-flash": { min: 4, max: 30, resolutions: ["480p", "720p"] },
+  "kling/kling-v3": { min: 3, max: 15 },
+  "kling/kling-v3-omni": { min: 3, max: 15 },
+  "kling/kling-v4": { min: 3, max: 30, resolutions: ["720p", "1080p", "4k"] },
+  "minimax/minimax-h3": { min: 5, max: 15, resolutions: ["768P", "2K"] },
+  "minimax/minimax-h3-max": { min: 5, max: 15, resolutions: ["480P", "768P"] },
+  "vertex/gemini-omni-1-1-flash": { min: 3, max: 10, resolutions: ["360p", "720p", "1080p", "4k"] },
+  "wan/wan-3-0": { min: 2, max: 30, resolutions: ["480P", "720P", "1080P"] },
+  "wan/wan-3-0-prime": { min: 2, max: 30, resolutions: ["480P", "720P", "1080P"] },
+};
+const SEEDREAM_55 = "seedream/seedream-5-5";
+const SEEDREAM_OPENAI_PRESETS = ["1024x1024", "1536x1024", "1024x1536", "1280x720", "720x1280", "1920x1080", "1080x1920"];
 const IMAGE_PRICE = {
   en: "Image generation unit price",
   zh: "图片生成单价",
@@ -56,7 +78,7 @@ export const meta = {
   key: "lovart",
   name: "Lovart",
   icon: "text:Lo",
-  version: "1.0.0",
+  version: "1.1.0",
   author: { name: "new-api" },
   description: { en: "Image and video generation through Any2API Lovart", zh: "通过 Any2API Lovart 后端生成图片和视频" },
   models: IMAGE_IDS.concat(VIDEO_IDS),
@@ -86,11 +108,14 @@ function remote(value) {
   return /^https?:\/\/[^\s]+$/i.test(text(value));
 }
 function video(ctx) {
-  return ctx.action ? ctx.action === "generate_video" : VIDEO_IDS.includes(ctx.upstreamModel || ctx.model);
+  return ctx.action ? ctx.action === "generate_video" : VIDEO_MODELS.includes(generator(ctx));
 }
 function generator(ctx) {
-  const model = ctx.upstreamModel || ctx.model;
-  return IMAGE_ALIASES[model] || VIDEO_ALIASES[model] || model;
+  const model = text(ctx.upstreamModel || ctx.model).toLowerCase();
+  if (model === "minimax-h3") return VIDEO_ALIASES["MiniMax-H3"];
+  if (Object.prototype.hasOwnProperty.call(IMAGE_ALIASES, model)) return IMAGE_ALIASES[model];
+  if (Object.prototype.hasOwnProperty.call(VIDEO_ALIASES, model)) return VIDEO_ALIASES[model];
+  return model;
 }
 function endpoint(ctx, path) {
   return ctx.baseUrl.replace(/\/+$/, "") + (ctx.upstream && ctx.upstream.kind === "new_api" ? "/lovart" : "") + path;
@@ -139,9 +164,10 @@ function decode(ctx, media) {
   } else throw new Error("需要 JSON 或 multipart 请求体");
   const model = text(ctx.model) || text(req.generatorName) || text(req.modelKey) || text(req.modelFamily);
   if (!model) throw new Error("必须提供 model 或 generatorName/modelKey/modelFamily");
+  const selected = generator({ model, upstreamModel: ctx.upstreamModel });
   if (!media) {
-    if (!IMAGE_IDS.includes(model) && !VIDEO_IDS.includes(model)) throw new Error("模型未在 Lovart 插件声明");
-    media = VIDEO_IDS.includes(model) ? "video" : "image";
+    if (!IMAGE_MODELS.includes(selected) && !VIDEO_MODELS.includes(selected)) throw new Error("模型未在 Lovart 插件声明");
+    media = VIDEO_MODELS.includes(selected) ? "video" : "image";
   }
   if (req.stream !== undefined && req.stream !== false) throw new Error("此接口不支持流式生成");
   if (req.mask !== undefined) throw new Error("Lovart 任务接口不支持 mask");
@@ -174,52 +200,17 @@ function decode(ctx, media) {
     if (ctx.model && key === "model") continue;
     args[mapping[key] || key] = req[key];
   }
-  if (req.model === undefined && req.version !== undefined) args.model = req.version;
-  delete args.version;
   if (ctx.model) {
-    if (args.seconds !== undefined) {
-      args.duration = args.seconds;
-      delete args.seconds;
-    }
-    if (typeof args.duration === "string" && /^-?\d+$/.test(args.duration)) args.duration = Number(args.duration);
     for (const key of ["image", "image[]", "images", "image_url", "image_urls", "input_reference"]) {
       if (args[key] === undefined) continue;
       const urls = Array.isArray(args[key]) ? args[key] : [args[key]];
       for (const url of urls) if (!remote(url)) throw new Error("参考素材必须是 HTTP(S) URL，文件请使用 multipart 上传");
-      fields.imageUrl = (fields.imageUrl || []).concat(urls);
+      const existing = fields.imageUrl;
+      fields.imageUrl = (existing === undefined ? [] : [].concat(existing)).concat(urls);
       delete args[key];
     }
-    if (args.size !== undefined && args.size !== "auto") {
-      const match = /^(\d+)x(\d+)$/.exec(text(args.size));
-      if (!match) throw new Error("size 必须是 WIDTHxHEIGHT 或 auto");
-      const width = Number(match[1]),
-        height = Number(match[2]);
-      if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) throw new Error("size 必须包含正整数宽高");
-      let a = width,
-        b = height;
-      while (b) {
-        const remainder = a % b;
-        a = b;
-        b = remainder;
-      }
-      if (args.aspect_ratio === undefined) args.aspect_ratio = width / a + ":" + height / a;
-      const selected = ctx.upstreamModel || model;
-      if (selected.startsWith("qwenimage/") || selected.startsWith("qwen-image-") || selected.startsWith("openai/") || selected.startsWith("gpt-image-"))
-        args.size = width + "*" + height;
-      else {
-        const resolution =
-          media === "video"
-            ? { 480: "480p", 720: "720p", 1080: "1080p", 2160: "4k" }[Math.min(width, height)]
-            : { 512: "512", 1024: "1K", 2048: "2K", 4096: "4K" }[Math.max(width, height)];
-        if (!resolution) throw new Error("此 size 无法转换，请使用 resolution 和 aspect_ratio");
-        if (args.resolution === undefined) args.resolution = resolution;
-        delete args.size;
-      }
-    }
   }
-  for (const key of Object.keys(input)) args[key] = input[key];
-  if (text(req.prompt)) args.prompt = req.prompt;
-  validate(args);
+  if (text(req.prompt)) input.prompt = req.prompt;
   for (const key of ["imageUrl", "imageUrls"]) {
     if (fields[key] === undefined) continue;
     fields[key] = Array.isArray(fields[key]) ? fields[key] : [fields[key]];
@@ -231,16 +222,131 @@ function decode(ctx, media) {
     !(fields.imageUrl || []).length &&
     !(fields.imageUrls || []).length &&
     !["image", "images", "image_url", "source_image", "image_list"].some(function (key) {
-      return args[key] !== undefined;
+      return input[key] !== undefined || args[key] !== undefined;
     })
   )
     throw new Error("图片编辑必须提供参考素材");
-  return { kind: "submit", model: model, action: "generate_" + media, requestBody: { args: args, fields: fields, uploads: uploads } };
+  const requestBody = { args, input, fields, uploads, openai: Boolean(ctx.model) };
+  if (req.count !== undefined && req.n === undefined) requestBody.formCount = req.count;
+  if (req.resolution !== undefined) requestBody.formResolution = req.size ?? req.resolution;
+  normalizeArgs(selected, requestBody);
+  return { kind: "submit", model, action: "generate_" + media, requestBody };
+}
+function normalizeArgs(selected, requestBody) {
+  const args = utils.json.clone(requestBody.args);
+  const spec = VIDEO_MODELS.includes(selected) ? VIDEO_SPECS[selected] : undefined;
+  const gpt = selected.startsWith("openai/gpt-image-");
+  const qwen = selected.startsWith("qwenimage/");
+  const seedream = selected === SEEDREAM_55;
+  // 模型相关的公共表单别名先转换，显式 inputArgs 再覆盖。
+  if (gpt && requestBody.formCount !== undefined) {
+    args.n = requestBody.formCount;
+    delete args.count;
+  }
+  if (gpt && requestBody.formResolution !== undefined) {
+    args.size = requestBody.formResolution;
+    delete args.resolution;
+  }
+  if (spec && args.seconds !== undefined) {
+    args[selected === "vertex/gemini-omni-1-1-flash" ? "duration_seconds" : "duration"] = args.seconds;
+    delete args.seconds;
+  }
+  for (const key of Object.keys(requestBody.input)) args[key] = requestBody.input[key];
+  if (selected === "youchuan/midjourney" && args.version !== undefined) {
+    if (args.model === undefined) args.model = args.version;
+    delete args.version;
+  }
+  validate(args);
+  if (gpt || qwen || seedream) {
+    const count = args.n !== undefined ? args.n : args.count;
+    const maximum = gpt ? 10 : qwen ? 6 : 1;
+    if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > maximum)) throw new Error("n 必须是 1 到 " + maximum + " 之间的整数");
+    delete args.count;
+    if (seedream) delete args.n;
+    else if (count !== undefined) args.n = count;
+  }
+  if (qwen && args.size === undefined && args.resolution !== undefined) {
+    args.size = args.resolution;
+    delete args.resolution;
+  }
+  if (seedream && args.ratio !== undefined) {
+    if (args.aspect_ratio === undefined) args.aspect_ratio = args.ratio;
+    delete args.ratio;
+  }
+  if (args.size === "auto" && requestBody.openai && !gpt) delete args.size;
+  if (args.size !== undefined && args.size !== "auto" && (gpt || qwen || seedream || requestBody.openai)) {
+    const size = text(args.size);
+    const match = /^(\d+)\s*[xX×*]\s*(\d+)$/.exec(size);
+    if (!match) throw new Error("size 必须是 WIDTHxHEIGHT 或 WIDTH*HEIGHT");
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) throw new Error("size 必须包含正整数宽高");
+    const short = Math.min(width, height);
+    const long = Math.max(width, height);
+    const seedreamPreset = seedream && requestBody.openai && requestBody.input.size === undefined && SEEDREAM_OPENAI_PRESETS.includes(size);
+    if (gpt || qwen || (seedream && !seedreamPreset)) {
+      args.size = width + "*" + height;
+      if (seedream) {
+        if (width % 16 || height % 16 || long > 8592 || long > 16 * short || width * height < 921600 || width * height > 4624220)
+          throw new Error("Seedream 5.5 的 size 宽高必须是 16 的倍数，长边最多 8592，宽高比最多 16:1，像素数 921600–4624220");
+        delete args.aspect_ratio;
+        delete args.resolution;
+      }
+    } else {
+      let a = long;
+      let b = short;
+      while (b) {
+        const remainder = a % b;
+        a = b;
+        b = remainder;
+      }
+      if (args.aspect_ratio === undefined) args.aspect_ratio = width / a + ":" + height / a;
+      if (!seedream && (!spec || spec.resolutions) && args.resolution === undefined) {
+        const resolution = spec
+          ? { 360: "360p", 480: "480p", 720: "720p", 768: "768P", 1080: "1080p", 1440: "2K", 2160: "4k" }[short]
+          : selected === "bfl/flux-3-image"
+            ? { 768: "768", 1024: "1k", 2048: "2k", 4096: "4k" }[long]
+            : { 512: "512", 1024: "1K", 2048: "2K", 4096: "4K" }[long];
+        if (!resolution) throw new Error("此 size 无法转换，请使用 resolution 和 aspect_ratio");
+        args.resolution = resolution;
+      }
+      delete args.size;
+    }
+  }
+  if (seedream && args.resolution !== undefined && !["1K", "1.5K", "2K"].includes(args.resolution)) throw new Error("Seedream 5.5 的 resolution 仅支持 1K、1.5K、2K");
+  if (selected.startsWith("openai/gpt-image-2-6-") && args.output_format !== undefined && args.output_format !== "png")
+    throw new Error("GPT Image 2.6 的 output_format 仅支持 png");
+  if (gpt && (args.frame_count !== undefined || args.frame_duration_ms !== undefined)) throw new Error("暂不支持 GPT Image 的 GIF 帧参数");
+  if (spec) {
+    const gemini = selected === "vertex/gemini-omni-1-1-flash";
+    const wan = selected.startsWith("wan/");
+    const duration = gemini ? args.duration_seconds ?? args.seconds ?? args.duration : args.seconds ?? args.duration ?? args.duration_seconds;
+    if (duration !== undefined) {
+      const seconds = Number(duration);
+      if (!(wan && seconds === -1) && (seconds < spec.min || seconds > spec.max)) throw new Error("duration 必须是 " + spec.min + " 到 " + spec.max + " 之间的整数");
+      delete args.seconds;
+      delete args.duration;
+      delete args.duration_seconds;
+      // Any2API 表示 Wan 智能时长时会在实际上游请求中省略 duration。
+      if (seconds !== -1) args[gemini ? "duration_seconds" : "duration"] = selected.startsWith("kling/") ? String(seconds) : seconds;
+    }
+    if ((selected.startsWith("seedance/") || selected.startsWith("minimax/") || wan) && args.aspect_ratio !== undefined) {
+      if (args.ratio === undefined) args.ratio = args.aspect_ratio;
+      delete args.aspect_ratio;
+    }
+    if (spec.resolutions && args.resolution !== undefined) {
+      const resolution = spec.resolutions.find(function (value) { return value.toLowerCase() === text(args.resolution).toLowerCase(); });
+      if (!resolution) throw new Error("resolution 仅支持 " + spec.resolutions.join("、"));
+      args.resolution = resolution;
+    }
+    if (selected === "seedance/seedance-2-5-flash" && [args.input_mode, args.capability_mode].includes("video-extension"))
+      throw new Error("Seedance 2.5 Flash 不支持视频扩展");
+    if (selected === "kling/kling-v4" && args.dynamic_range === "hdr" && !["1080p", "4k"].includes(args.resolution)) throw new Error("Kling 4.0 的 HDR 仅支持 1080p 或 4k");
+  }
+  return args;
 }
 function finalArgs(ctx) {
-  const args = utils.json.clone(ctx.requestBody.args);
-  validate(args);
-  return args;
+  return normalizeArgs(generator(ctx), ctx.requestBody);
 }
 export function buildSubmitRequest(ctx) {
   const selected = generator(ctx);
@@ -307,9 +413,11 @@ export function buildQueryRequest(ctx) {
 }
 export function extractUsage(ctx) {
   const args = finalArgs(ctx);
-  // inputArgs 覆盖 modelParams 与公共表单字段；Qwen/GPT 的 n 优先于 count。
-  const count = args.n !== undefined ? args.n : args.count !== undefined ? args.count : generator(ctx) === "youchuan/midjourney" ? 4 : 1;
-  return video(ctx) ? { video_count: count } : { image_count: count };
+  // 只有 GPT 和 Qwen 声明可请求输出张数；视频按任务预留，完成后按产物结算。
+  if (video(ctx)) return { video_count: 1 };
+  const selected = generator(ctx);
+  const count = selected.startsWith("openai/gpt-image-") || selected.startsWith("qwenimage/") ? args.n ?? 1 : selected === "youchuan/midjourney" ? 4 : 1;
+  return { image_count: count };
 }
 export function extractUsageOnComplete(ctx, result, body) {
   if (result.status !== "SUCCESS") return {};

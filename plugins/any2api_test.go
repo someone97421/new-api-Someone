@@ -85,8 +85,8 @@ func TestAny2APISharedModelRetryConversion(t *testing.T) {
 
 func TestAny2APINativeMultipartAndSync(t *testing.T) {
 	for _, tc := range []struct{ key, model, countField, extraField string }{
-		{"libtv", "lib-image-2", "count", "extra"}, {"xyq", "gpt_image_2", "", ""},
-		{"jimeng-reverse", "image_5.0_pro", "generate_count", ""}, {"magnific-reverse", "gpt-2", "", "extra_json"},
+		{"libtv", "lib-image-2", "count", "extra"}, {"xyq", "gpt_image_2", "", "extra"},
+		{"jimeng-reverse", "image_5.0_pro", "generate_count", "extra"}, {"magnific-reverse", "gpt-2", "", "extra_json"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			plugin := any2APIPlugin(t, tc.key)
@@ -120,11 +120,6 @@ func TestAny2APINativeMultipartAndSync(t *testing.T) {
 				count = 2
 			}
 			assert.Equal(t, count, any2APIObject(t, value)["image_count"])
-			if tc.extraField == "" {
-				fields["extra"] = []string{`{"watermark":false}`}
-				_, err = plugin.Engine.CallPath(t.Context(), "native", []string{"createTask"}, map[string]any{"body": map[string]any{"kind": "multipart", "fields": fields, "files": files}})
-				require.ErrorContains(t, err, "multipart 不支持 extra")
-			}
 		})
 	}
 }
@@ -270,6 +265,31 @@ func TestAny2APIMagnificWorkflowMappingAndBilling(t *testing.T) {
 	value, err = plugin.Engine.Call(t.Context(), "extractUsage", ctx)
 	require.NoError(t, err)
 	assert.Equal(t, float64(2), any2APIObject(t, value)["video_count"])
+}
+
+func TestSeedream55UsesSelectedChannelCount(t *testing.T) {
+	for _, tc := range []struct{ key, upstream string }{{"jimeng-reverse", "image_5.5"}, {"xyq", "seedream_5.5"}} {
+		t.Run(tc.key, func(t *testing.T) {
+			plugin := any2APIPlugin(t, tc.key)
+			value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_image", "decodeRequest"}, map[string]any{"model": "seedream-5.5", "body": map[string]any{"kind": "json", "value": map[string]any{"prompt": "cat", "n": 4}}})
+			require.NoError(t, err)
+			intent := any2APIObject(t, value)
+			ctx := map[string]any{"model": intent["model"], "action": intent["action"], "requestBody": intent["requestBody"], "baseUrl": "https://supplier.example"}
+			value, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			body := any2APIObject(t, value)["body"].(map[string]any)
+			assert.Equal(t, tc.upstream, body["capability_id"])
+			if tc.key == "xyq" {
+				assert.Equal(t, float64(4), body["extra"].(map[string]any)["image_count"])
+			} else {
+				assert.Equal(t, float64(4), body["generate_count"])
+				assert.Equal(t, "1.5K", body["resolution"])
+			}
+			value, err = plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, float64(4), any2APIObject(t, value)["image_count"])
+		})
+	}
 }
 
 func TestAny2APIBillingBoundsAndMetadata(t *testing.T) {
