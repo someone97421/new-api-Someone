@@ -8,15 +8,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -300,6 +303,81 @@ func callLogTaskConsumption(t *testing.T, info *relaycommon.RelayInfo, task *mod
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	return log
+}
+
+func TestRelayProjectHeaderValidation(t *testing.T) {
+	maxID := strings.Repeat("a", common.MaxProjectIDLength)
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+		bad    bool
+	}{
+		{name: "absent"},
+		{name: "empty", values: []string{""}},
+		{name: "stable label", values: []string{"Team:Project_A.1"}, want: "Team:Project_A.1"},
+		{name: "max length", values: []string{maxID}, want: maxID},
+		{name: "too long", values: []string{maxID + "a"}, bad: true},
+		{name: "whitespace", values: []string{"one two"}, bad: true},
+		{name: "unicode", values: []string{"项目"}, bad: true},
+		{name: "combined values", values: []string{"one,two"}, bad: true},
+		{name: "duplicate", values: []string{"one", "one"}, bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+			request.Header["x-pRoJeCt-iD"] = tc.values
+			request.Header.Set("Content-Type", "application/json")
+			request, err := common.ConsumeProjectIDHeader(request)
+			if tc.bad {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NotContains(t, request.Header, "x-pRoJeCt-iD")
+			assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
+			assert.Equal(t, tc.want, common.RequestProjectID(request.Clone(request.Context())))
+		})
+	}
+}
+
+func TestProjectAttributionSurvivesTaskSettlement(t *testing.T) {
+	truncate(t)
+	const userID, channelID = 43, 43
+	const projectID = "Team:Project_A.1"
+	seedUser(t, userID, 10_000)
+	seedChannel(t, channelID)
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	request := httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	request.Header.Set(common.ProjectIDHeader, projectID)
+	request, err := common.ConsumeProjectIDHeader(request)
+	require.NoError(t, err)
+	c.Request = request
+	common.SetContextKey(c, constant.ContextKeyUserId, userID)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "test-model")
+
+	info, err := relaycommon.GenRelayInfo(c, relaytypes.RelayFormatTask, nil, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, info.RequestHeaders, common.ProjectIDHeader)
+	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: channelID}
+	info.PriceData.Quota = 100
+	task := model.InitTask("test-platform", info)
+	task.Quota = info.PriceData.Quota
+	require.NoError(t, model.DB.Create(task).Error)
+	LogTaskConsumption(c, info, task)
+	var persisted model.Task
+	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+	RecalculateTaskQuota(context.Background(), &persisted, 150, common.NewMessage("adaptor adjustment"))
+	require.True(t, RefundTaskQuota(context.Background(), &persisted, "failed"))
+
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Order("id ASC").Find(&logs).Error)
+	require.Len(t, logs, 3)
+	assert.Equal(t, []int{model.LogTypeConsume, model.LogTypeConsume, model.LogTypeRefund}, []int{logs[0].Type, logs[1].Type, logs[2].Type})
+	assert.Equal(t, []int{100, 50, 150}, []int{logs[0].Quota, logs[1].Quota, logs[2].Quota})
+	for _, log := range logs {
+		assert.Equal(t, projectID, log.ProjectId)
+	}
 }
 
 func TestLogTaskConsumptionIncludesTieredSnapshotUsageFacts(t *testing.T) {

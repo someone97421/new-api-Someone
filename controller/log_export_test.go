@@ -146,6 +146,72 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+			t.Run("project stats", func(t *testing.T) {
+				verifyProjectLogStats(t, now, tc.typ)
+			})
+		})
+	}
+}
+
+func verifyProjectLogStats(t *testing.T, now int64, databaseType common.DatabaseType) {
+	t.Helper()
+	start, end := now-50, now-40
+	logs := []model.Log{
+		{UserId: 1, Username: "old-name", CreatedAt: start, ProjectId: "Project_A", Type: model.LogTypeConsume, Quota: 1 << 30},
+		{UserId: 1, Username: "new-name", CreatedAt: end, ProjectId: "Project_A", Type: model.LogTypeRefund, Quota: 6},
+		{UserId: 2, Username: "new-name", CreatedAt: end, ProjectId: "Project_A", Type: model.LogTypeConsume, Quota: 1<<30 + 10},
+		{UserId: 1, CreatedAt: start - 1, ProjectId: "Project_A", Type: model.LogTypeConsume, Quota: 80},
+		{UserId: 1, CreatedAt: end + 1, ProjectId: "Project_A", Type: model.LogTypeConsume, Quota: 90},
+		{UserId: 1, CreatedAt: end, ProjectId: "Project_A", Type: model.LogTypeTopup, Quota: 100},
+		{UserId: 1, CreatedAt: end, ProjectId: "project_a", Type: model.LogTypeConsume, Quota: 200},
+		{UserId: 1, CreatedAt: end, ProjectId: "Project-A", Type: model.LogTypeConsume, Quota: 300},
+		{UserId: 1, CreatedAt: end, ProjectId: "refund-only", Type: model.LogTypeRefund, Quota: 4},
+		{UserId: 1, CreatedAt: end, Type: model.LogTypeConsume, Quota: 7},
+	}
+	for i := range logs {
+		logs[i].RequestId = fmt.Sprintf("project-stat-%d", i)
+		require.NoError(t, model.LOG_DB.Create(&logs[i]).Error)
+	}
+	untaggedQuota := int64(7)
+	if databaseType != common.DatabaseTypeClickHouse {
+		require.NoError(t, model.LOG_DB.Exec("INSERT INTO logs (user_id, created_at, type, quota, project_id) VALUES (?, ?, ?, ?, NULL)", 1, end, model.LogTypeConsume, 9).Error)
+		untaggedQuota += 9
+	}
+	window := fmt.Sprintf("&start_timestamp=%d&end_timestamp=%d", start, end)
+	for _, tc := range []struct {
+		name, projectId, query string
+		handler                gin.HandlerFunc
+		role                   int
+		quota                  int64
+	}{
+		{"all accounts", "Project_A", "project_id=Project_A" + window, GetProjectLogStat, common.RoleAdminUser, 1<<31 + 4},
+		{"self by account ID", "Project_A", "project_id=Project_A&user_id=2&username=new-name" + window, GetSelfProjectLogStat, common.RoleCommonUser, 1<<30 - 6},
+		{"admin on self route", "Project_A", "project_id=Project_A" + window, GetSelfProjectLogStat, common.RoleAdminUser, 1<<30 - 6},
+		{"optional dates", "Project_A", "project_id=Project_A", GetSelfProjectLogStat, common.RoleCommonUser, 1<<30 + 164},
+		{"untagged and legacy null", "", "project_id=" + window, GetProjectLogStat, common.RoleAdminUser, untaggedQuota},
+		{"refund only", "refund-only", "project_id=refund-only" + window, GetSelfProjectLogStat, common.RoleCommonUser, -4},
+		{"no matching logs", "missing", "project_id=missing" + window, GetProjectLogStat, common.RoleAdminUser, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := callLogHandler(t, tc.handler, 1, tc.role, tc.query)[0]
+			assert.Equal(t, map[string]any{"success": true, "message": "", "data": map[string]any{"project_id": tc.projectId, "quota": float64(tc.quota)}}, result)
+		})
+	}
+}
+
+func TestProjectLogStatRejectsInvalidQuery(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, query := range []string{
+		"", "project_id=one&project_id=two", "project_id=%25", "project_id=one&start_timestamp=nan",
+		"project_id=one&end_timestamp=-1", "project_id=one&start_timestamp=2&end_timestamp=1",
+		"project_id=one&end_timestamp=1&end_timestamp=2",
+	} {
+		t.Run(query, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/log/project/stat?"+query, nil)
+			GetProjectLogStat(ctx)
+			assert.Equal(t, http.StatusBadRequest, recorder.Code)
 		})
 	}
 }
@@ -172,6 +238,7 @@ func TestLogExportRules(t *testing.T) {
 
 		assert.Equal(t, false, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])
 		assert.Equal(t, false, callLogHandler(t, GetLogsSelfStat, 1, common.RoleCommonUser, tooLong)[0]["success"])
+		assert.Equal(t, "The time range cannot exceed {{days}} days", callLogHandler(t, GetSelfProjectLogStat, 1, common.RoleCommonUser, "project_id=&"+tooLong)[0]["message_key"])
 		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 3, common.RoleAdminUser, tooLong)[0]["success"], "administrators search their own logs without a limit")
 
 		// The dashboard follows the same range instead of its old one-month limit.

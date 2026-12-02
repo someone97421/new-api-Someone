@@ -2,7 +2,7 @@
   "openapi": "3.0.1",
   "info": {
     "title": "AI模型接口",
-    "description": "",
+    "description": "普通令牌的 X-Project-Id 用于内部统计。团队成员令牌以绑定项目为准，冲突的 X-Project-Id 返回 team_project_mismatch。团队令牌可用于聊天、Responses、Messages、图像、视频及具有明确计费路径的任务插件提交。异步查询和内容下载仅限令牌所属成员的任务。生成响应的 X-Oneapi-Request-Id 可用于 GET /api/usage/token/settlement。预占不足时依次判断 team_balance_insufficient、project_limit_exceeded、member_limit_exceeded。已接受的调用按实际用量结算，差额可能形成钱包欠款。余额为零或负数时，新团队调用即使预估预占为零也返回 team_balance_insufficient。代发令牌消费后再次生成返回 invalid_team_credential。" ,
     "version": "1.0.0"
   },
   "tags": [
@@ -184,6 +184,7 @@
       }
     },
     "/v1/chat/completions": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建聊天对话",
         "deprecated": false,
@@ -246,6 +247,7 @@
       }
     },
     "/v1/responses": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建响应 (OpenAI Responses API)",
         "deprecated": false,
@@ -286,6 +288,7 @@
       }
     },
 	    "/v1/responses/compact": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
 	      "post": {
 	        "summary": "压缩对话 (OpenAI Responses API)",
 	        "deprecated": false,
@@ -326,6 +329,7 @@
       }
     },
     "/v1/images/generations": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "生成图像(qwen-image)",
         "deprecated": false,
@@ -442,6 +446,7 @@
       }
     },
     "/v1/images/edits": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "编辑图像(qwen-image-edit)",
         "deprecated": false,
@@ -544,6 +549,7 @@
       }
     },
     "/v1/videos": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建视频 ",
         "deprecated": false,
@@ -833,6 +839,7 @@
       }
     },
     "/kling/v1/videos/text2video": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "Kling 文生视频",
         "deprecated": false,
@@ -943,6 +950,7 @@
       }
     },
     "/kling/v1/videos/image2video": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "Kling 图生视频",
         "deprecated": false,
@@ -1053,6 +1061,7 @@
       }
     },
     "/jimeng/": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "即梦视频生成",
         "deprecated": false,
@@ -1164,6 +1173,7 @@
       }
     },
     "/v1/video/generations": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建视频生成任务",
         "deprecated": false,
@@ -1274,6 +1284,7 @@
       }
     },
     "/v1/messages": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "Claude 聊天",
         "deprecated": false,
@@ -1336,6 +1347,7 @@
       }
     },
     "/v1beta/models/{model}:generateContent": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "Gemini 图片(Nano Banana)",
         "deprecated": false,
@@ -1461,6 +1473,7 @@
       }
     },
     "/v1/engines/{model}/embeddings": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "Gemini 嵌入(Embeddings)",
         "deprecated": false,
@@ -1512,6 +1525,7 @@
       }
     },
     "/v1/embeddings": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建文本嵌入",
         "deprecated": false,
@@ -1552,6 +1566,7 @@
       }
     },
     "/v1/completions": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "创建文本补全",
         "deprecated": false,
@@ -1592,6 +1607,7 @@
       }
     },
     "/v1/audio/transcriptions": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "音频转录",
         "deprecated": false,
@@ -1684,6 +1700,7 @@
       }
     },
     "/v1/audio/translations": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "音频翻译",
         "deprecated": false,
@@ -1751,6 +1768,7 @@
       }
     },
     "/v1/audio/speech": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "文本转语音",
         "deprecated": false,
@@ -1792,6 +1810,7 @@
       }
     },
     "/v1/rerank": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "文档重排序",
         "deprecated": false,
@@ -1832,6 +1851,7 @@
       }
     },
     "/v1/moderations": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "post": {
         "summary": "内容审核",
         "deprecated": false,
@@ -1872,6 +1892,7 @@
       }
     },
     "/v1/realtime": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
       "get": {
         "summary": "实时 WebSocket 连接",
         "deprecated": false,
@@ -2308,6 +2329,16 @@
     }
   },
   "components": {
+    "parameters": {
+      "ProjectId": {
+        "name": "X-Project-Id",
+        "in": "header",
+        "required": false,
+        "description": "调用方提供的稳定项目 ID，仅用于内部用量归集。网关读取后移除该请求头。",
+        "schema": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]*$" },
+        "example": "project-film-42"
+      }
+    },
     "schemas": {
       "ErrorResponse": {
         "type": "object",

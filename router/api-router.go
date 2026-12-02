@@ -24,6 +24,22 @@ func SetApiRouter(router *gin.Engine) {
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{
 		apiRouter.GET("/setup", controller.GetSetup)
+		apiRouter.POST("/team-bindings", middleware.UserAuth(), middleware.CriticalRateLimit(), controller.CreateTeamBinding)
+		apiRouter.GET("/team-bindings", middleware.UserAuth(), controller.ListTeamBindings)
+		apiRouter.POST("/team-bindings/:binding_id/calls/:call_id/refund", middleware.AdminAuth(), middleware.CriticalRateLimit(), controller.RefundTeamBindingCall)
+		team := apiRouter.Group("/team-bindings/:binding_id", middleware.CriticalRateLimit(), controller.TeamBindingAuth)
+		team.GET("", controller.GetTeamBindingSummary)
+		team.GET("/calls", controller.ListTeamBindingCalls)
+		team.GET("/calls/:call_id", controller.ListTeamBindingCalls)
+		team.GET("/projects/:project_id", controller.GetTeamBindingSummary)
+		team.PUT("/projects/:project_id", controller.PutTeamBindingLimit)
+		team.GET("/projects/:project_id/calls", controller.ListTeamBindingCalls)
+		team.GET("/projects/:project_id/members", controller.ListTeamProjectMembers)
+		team.GET("/projects/:project_id/members/:member_id", controller.GetTeamBindingSummary)
+		team.PUT("/projects/:project_id/members/:member_id", controller.PutTeamBindingLimit)
+		team.GET("/projects/:project_id/members/:member_id/calls", controller.ListTeamBindingCalls)
+		team.POST("/projects/:project_id/members/:member_id/token/key", controller.GetTeamMemberKey)
+		team.POST("/projects/:project_id/members/:member_id/token/delegate", controller.IssueTeamDelegation)
 		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)
 		apiRouter.GET("/status", controller.GetStatus)
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
@@ -312,6 +328,7 @@ func SetApiRouter(router *gin.Engine) {
 			tokenUsageRoute.Use(middleware.TokenAuthReadOnly())
 			{
 				tokenUsageRoute.GET("/", controller.GetTokenUsage)
+				tokenUsageRoute.GET("/settlement", controller.GetTeamTokenSettlement)
 			}
 		}
 
@@ -333,6 +350,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/", middleware.AdminAuth(), controller.GetAllLogs)
 		logRoute.GET("/stat", middleware.AdminAuth(), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)
+		logRoute.GET("/project/stat", middleware.AdminAuth(), controller.GetProjectLogStat)
+		logRoute.GET("/self/project/stat", middleware.UserAuth(), controller.GetSelfProjectLogStat)
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)

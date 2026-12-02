@@ -146,11 +146,12 @@ func productionPluginRouteHandlers(generation *jsplugin.RoutingGeneration, group
 		)
 	}
 	if binding.Route.Type == jsplugin.RouteTypeContent {
-		return []gin.HandlerFunc{pinRoute, middleware.NativeRouteCredential(keys...), middleware.TokenAuth(), controller.PluginVideoContent}
+		return []gin.HandlerFunc{pinRoute, middleware.ProjectAttribution, middleware.NativeRouteCredential(keys...), middleware.TokenAuth(), controller.PluginVideoContent}
 	}
 
 	return []gin.HandlerFunc{
 		pinRoute,
+		middleware.ProjectAttribution,
 		middleware.NativeRouteCredential(keys...),
 		middleware.TokenAuth(),
 		middleware.SystemPerformanceCheck(),

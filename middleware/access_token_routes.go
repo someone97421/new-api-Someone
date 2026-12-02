@@ -42,7 +42,10 @@ func accessTokenScopeRule(scope string) accessTokenRouteRule {
 // DeclareAccessTokenPermissionRoute when they are registered.
 var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: top level
-	"GET /api/models":                     accessTokenScopeRule("profile:read"),
+	"GET /api/models":         accessTokenScopeRule("profile:read"),
+	"POST /api/team-bindings": accessTokenScopeRule("wallet:write"),
+	"GET /api/team-bindings":  accessTokenScopeRule("profile:read"),
+	"POST /api/team-bindings/:binding_id/calls/:call_id/refund": accessTokenScopeRule("billing:write"),
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),
 	"GET /api/pricing":                    accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":       accessTokenAnyRule,

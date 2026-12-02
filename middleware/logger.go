@@ -2,10 +2,12 @@ package middleware
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -14,7 +16,22 @@ const RouteTagKey = "route_tag"
 func RouteTag(tag string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set(RouteTagKey, tag)
+		if tag == "relay" {
+			ProjectAttribution(c)
+			if c.IsAborted() {
+				return
+			}
+		}
 		c.Next()
+	}
+}
+
+// ProjectAttribution captures the relay's project label before forwarding.
+func ProjectAttribution(c *gin.Context) {
+	request, err := common.ConsumeProjectIDHeader(c.Request)
+	c.Request = request
+	if err != nil {
+		abortWithOpenAiMessage(c, http.StatusBadRequest, err.Error(), types.ErrorCodeInvalidRequest)
 	}
 }
 

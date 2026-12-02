@@ -4005,11 +4005,84 @@
         ]
       }
     },
+    "/api/team-bindings": {
+      "get": {"summary": "列出本人付款绑定", "description": "面板 Bearer，PAT 需 profile:read。data 是绑定身份和额度摘要的数组。未绑定时返回 []，已绑定时返回一项。", "security": [{"AccessToken1": []}], "responses": {"200": {"description": "付款绑定数组。每项含 binding_id、payer_user_id、source_instance_id、parent_id 和额度摘要。"}, "default": {"$ref": "#/components/responses/TeamError"}}},
+      "post": {
+        "summary": "绑定付款账户",
+        "description": "付款账户本人使用面板 Bearer。PAT 需要 wallet:write。来源部署与母账号组合、付款账户分别唯一。所有实例使用同一持久随机密钥，优先 CRYPTO_SECRET，未设置时使用 SESSION_SECRET，至少 32 字节。缺少合格密钥返回 503 team_credentials_unavailable。相同 Idempotency-Key 和内容重放同一绑定，不同内容返回 409。",
+        "security": [{"AccessToken1": []}],
+        "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["source_instance_id", "parent_id", "payer_user_id"], "properties": {"source_instance_id": {"type": "string"}, "parent_id": {"type": "string"}, "payer_user_id": {"type": "integer"}}}}}},
+        "responses": {"200": {"description": "返回额度摘要及 data.binding_id、data.management_token、data.payer_user_id、data.source_instance_id、data.parent_id"}, "409": {"description": "team_binding_conflict 或 idempotency_conflict"}, "default": {"$ref": "#/components/responses/TeamError"}}
+      }
+    },
+    "/api/team-bindings/{binding_id}": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}],
+      "get": {"summary": "读取绑定身份和额度摘要", "security": [{"TeamManagement": []}], "responses": {"200": {"description": "data 包含 binding_id、payer_user_id、source_instance_id、parent_id 和额度摘要。"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}],
+      "get": {"summary": "读取项目额度摘要", "security": [{"TeamManagement": []}], "responses": {"200": {"$ref": "#/components/responses/TeamSummary"}, "default": {"$ref": "#/components/responses/TeamError"}}},
+      "put": {"summary": "设置项目上限和状态", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}], "requestBody": {"$ref": "#/components/requestBodies/TeamLimit"}, "responses": {"200": {"$ref": "#/components/responses/TeamSummary"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/members": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}],
+      "get": {"summary": "分页读取项目成员额度摘要", "security": [{"TeamManagement": []}], "parameters": [{"name": "after", "in": "query", "schema": {"type": "integer"}, "description": "上一页最后一个 token_id，每页最多 100 条"}], "responses": {"200": {"description": "data 是含 member_id 的摘要数组"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/members/{member_id}": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}, {"$ref": "#/components/parameters/TeamMemberId"}],
+      "get": {"summary": "读取成员额度摘要", "security": [{"TeamManagement": []}], "responses": {"200": {"$ref": "#/components/responses/TeamSummary"}, "default": {"$ref": "#/components/responses/TeamError"}}},
+      "put": {"summary": "开通、调整或停用成员授权", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}], "requestBody": {"$ref": "#/components/requestBodies/TeamLimit"}, "responses": {"200": {"$ref": "#/components/responses/TeamSummary"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/members/{member_id}/token/key": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}, {"$ref": "#/components/parameters/TeamMemberId"}],
+      "post": {"summary": "领取已签发的成员令牌", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}], "responses": {"200": {"description": "data.key 为成员 Bearer，expires_at 为 0"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/members/{member_id}/token/delegate": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}, {"$ref": "#/components/parameters/TeamMemberId"}],
+      "post": {"summary": "签发一次性代发令牌", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["actor_id"], "properties": {"actor_id": {"type": "string"}}}}}}, "responses": {"200": {"description": "data.key 和 Unix 秒 expires_at。首次成功预占消费生成权限。结算查询权限延续至 expires_at 后七天，限同一次调用。"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/calls": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}],
+      "get": {"summary": "分页读取团队调用账本", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamCallBefore"}], "responses": {"200": {"$ref": "#/components/responses/TeamCalls"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/calls/{call_id}": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"name": "call_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {"summary": "读取单条团队账本", "security": [{"TeamManagement": []}], "responses": {"200": {"description": "data 为单条团队调用记录"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/calls/{call_id}/refund": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"name": "call_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}],
+      "post": {
+        "summary": "设置已结算团队调用的累计退款",
+        "description": "付款账户本人还须拥有 New API 管理员角色。使用面板 Bearer，PAT 需 billing:write。refunded_quota 为该原单累计应退的实扣额度，服务端只补退差额。首次全退 50 传 50，重复传 50 不重复入账。同键不同内容返回 idempotency_conflict。减少累计额、超过原实扣、未结算或原单已自动退款、钱包额度超限均返回 team_refund_conflict。",
+        "security": [{"AccessToken1": []}],
+        "parameters": [{"$ref": "#/components/parameters/TeamIdempotency"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["refunded_quota"], "properties": {"refunded_quota": {"type": "integer", "minimum": 1, "maximum": 2147483647}}}, "example": {"refunded_quota": 50}}}},
+        "responses": {"200": {"description": "data 为原调用账本记录。used_quota 为净实扣，charge_refunded_quota 为累计实扣退款。全退时 status 为 refunded。"}, "404": {"description": "team_record_not_found，原单不在当前付款账户的该绑定内。"}, "default": {"$ref": "#/components/responses/TeamError"}}
+      }
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/calls": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}],
+      "get": {"summary": "分页读取项目调用账本", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamCallBefore"}], "responses": {"200": {"$ref": "#/components/responses/TeamCalls"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/team-bindings/{binding_id}/projects/{project_id}/members/{member_id}/calls": {
+      "parameters": [{"$ref": "#/components/parameters/TeamBindingId"}, {"$ref": "#/components/parameters/TeamProjectId"}, {"$ref": "#/components/parameters/TeamMemberId"}],
+      "get": {"summary": "分页读取成员调用账本", "security": [{"TeamManagement": []}], "parameters": [{"$ref": "#/components/parameters/TeamCallBefore"}], "responses": {"200": {"$ref": "#/components/responses/TeamCalls"}, "default": {"$ref": "#/components/responses/TeamError"}}}
+    },
+    "/api/usage/token/settlement": {
+      "get": {
+        "summary": "按请求或任务读取当前成员的团队结算",
+        "description": "仅提供 task_id 或 request_id 之一。task_id 为 New API 公开任务 ID，request_id 为生成响应 X-Oneapi-Request-Id。成员令牌限定本人账本。已消费的代发令牌限定此次预占时记录的唯一调用，查询有效期为其生成权限 expires_at 后七天。quota 为当前净实扣，pending 时尚无最终金额，全额退款后为 0。",
+        "security": [{"TeamMember": []}, {"TeamDelegate": []}],
+        "parameters": [{"name": "task_id", "in": "query", "schema": {"type": "string"}}, {"name": "request_id", "in": "query", "schema": {"type": "string"}}],
+        "responses": {"200": {"description": "data.settlement 为 final 或 pending，quota 为当前净实扣，charge_refunded_quota 为结算后累计退回的实扣额度，unit 为 quota。"}, "401": {"description": "error.code 为 invalid_team_credential，适用于无效、尚未消费或查询期限已过的代发令牌。"}, "404": {"description": "code 为 team_record_not_found，调用不存在或不在凭据范围内。"}, "default": {"$ref": "#/components/responses/TeamError"}}
+      }
+    },
     "/api/usage/token/": {
       "get": {
         "summary": "获取令牌使用情况",
         "deprecated": false,
-        "description": "🔑 需要令牌认证（TokenAuth）",
+        "description": "接受普通令牌、团队成员 Bearer 或尚未消费且未过期的代发 Bearer。团队响应包含 data.team=true、binding_id、project_id、member_id、actor_id、unit=quota 和 total_available。actor_id 是本次调用的操作者。total_available 为团队余额与项目、成员剩余上限的最小值。查询不会消费代发凭据。",
         "tags": [
           "令牌管理"
         ],
@@ -4029,7 +4102,8 @@
           "200": {
             "description": "成功",
             "headers": {}
-          }
+          },
+          "401": {"description": "代发凭据已消费、过期或无效时，error.code 为 invalid_team_credential。"}
         },
         "security": [
           {
@@ -4037,7 +4111,9 @@
           },
           {
             "Combination1243": []
-          }
+          },
+          {"TeamMember": []},
+          {"TeamDelegate": []}
         ]
       }
     },
@@ -4381,6 +4457,40 @@
             "Combination1243": []
           }
         ]
+      }
+    },
+    "/api/log/project/stat": {
+      "get": {
+        "summary": "查询指定项目的净消耗",
+        "description": "管理员按项目查询所有账户留存的消费与退款日志。时间范围按每笔日志入账时间计算。",
+        "tags": ["日志"],
+        "security": [{ "AccessToken1": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/UsageProjectId" },
+          { "$ref": "#/components/parameters/UsageStartTime" },
+          { "$ref": "#/components/parameters/UsageEndTime" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProjectUsage" },
+          "400": { "description": "项目或时间参数无效" }
+        }
+      }
+    },
+    "/api/log/self/project/stat": {
+      "get": {
+        "summary": "查询本人在指定项目的净消耗",
+        "description": "仅汇总登录账户自己的留存日志。普通用户沿用部署设置的个人日志查询期限。",
+        "tags": ["日志"],
+        "security": [{ "AccessToken1": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/UsageProjectId" },
+          { "$ref": "#/components/parameters/UsageStartTime" },
+          { "$ref": "#/components/parameters/UsageEndTime" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/ProjectUsage" },
+          "400": { "description": "项目或时间参数无效" }
+        }
       }
     },
     "/api/log/self/stat": {
@@ -5372,7 +5482,31 @@
     }
   },
   "components": {
+    "parameters": {
+      "TeamBindingId": {"name": "binding_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}},
+      "TeamProjectId": {"name": "project_id", "in": "path", "required": true, "schema": {"type": "string", "maxLength": 128}},
+      "TeamMemberId": {"name": "member_id", "in": "path", "required": true, "schema": {"type": "string", "maxLength": 128}},
+      "TeamIdempotency": {"name": "Idempotency-Key", "in": "header", "required": true, "description": "首次操作及续办沿用同一键。管理写入的键在绑定内唯一。", "schema": {"type": "string", "pattern": "^[a-zA-Z0-9._:-]{1,128}$"}},
+      "TeamCallBefore": {"name": "before", "in": "query", "description": "上一页最后的 call_id。按 call_id 降序读取，每页最多 100 条。", "schema": {"type": "string", "format": "uuid"}},
+      "UsageProjectId": {
+        "name": "project_id", "in": "query", "required": true, "allowEmptyValue": true,
+        "description": "必传一次，区分大小写。传空字符串查询未标记的记录，包含旧日志。",
+        "schema": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]*$" }, "example": "project-film-42"
+      },
+      "UsageStartTime": {
+        "name": "start_timestamp", "in": "query", "description": "起始 Unix 秒，含边界。省略或 0 采用默认范围。",
+        "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+      },
+      "UsageEndTime": {
+        "name": "end_timestamp", "in": "query", "description": "截止 Unix 秒，含边界。省略或 0 表示未指定。",
+        "schema": { "type": "integer", "format": "int64", "minimum": 0 }
+      }
+    },
+    "requestBodies": {
+      "TeamLimit": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["limit_quota", "actor_id"], "properties": {"limit_quota": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}, "status": {"type": "string", "enum": ["active", "disabled"], "description": "成员更新必填。项目省略时默认为 active。"}, "actor_id": {"type": "string"}}}}}}
+    },
     "schemas": {
+      "TeamSummaryData": {"type": "object", "required": ["balance_quota", "limit_quota", "used_quota", "reserved_quota", "available_quota", "status", "token_id", "token_tail", "unit", "period", "as_of"], "properties": {"balance_quota": {"type": "integer", "description": "扣除在途占用后的付款账户钱包余额，非负展示"}, "limit_quota": {"type": "integer"}, "used_quota": {"type": "integer"}, "reserved_quota": {"type": "integer"}, "available_quota": {"type": "integer"}, "status": {"type": "string", "enum": ["active", "disabled"]}, "token_id": {"type": "integer"}, "token_tail": {"type": "string"}, "unit": {"type": "string", "enum": ["quota"]}, "period": {"type": "string", "enum": ["lifetime"]}, "as_of": {"type": "integer", "description": "Unix 秒"}}},
       "ApiResponse": {
         "type": "object",
         "properties": {
@@ -5432,6 +5566,7 @@
       "Log": {
         "type": "object",
         "properties": {
+          "project_id": { "type": "string", "description": "消费日志的项目标签，空值归入未标记。" },
           "id": {
             "type": "integer"
           },
@@ -5576,6 +5711,21 @@
       }
     },
     "responses": {
+      "TeamSummary": {"description": "额度摘要", "content": {"application/json": {"schema": {"type": "object", "properties": {"success": {"type": "boolean", "enum": [true]}, "message": {"type": "string"}, "data": {"$ref": "#/components/schemas/TeamSummaryData"}}}}}},
+      "TeamCalls": {"description": "data 为账本数组。记录含 call_id、request_id、task_id（如有）、payer_user_id、project_id、member_id、actor_id、status（reserved、settled、refunded）、reserved_quota、used_quota、refunded_quota、charge_refunded_quota、created_at、updated_at。refunded_quota 含退回的预占差额，charge_refunded_quota 只记录已结算实扣退款。"},
+      "TeamError": {"description": "400 invalid_team_request、401 invalid_team_credential、403 team_grant_inactive、404 team_record_not_found、409 idempotency_conflict、team_binding_conflict 或 team_refund_conflict、500 team_operation_failed、503 team_credentials_unavailable。", "content": {"application/json": {"schema": {"type": "object", "properties": {"success": {"type": "boolean", "enum": [false]}, "message": {"type": "string"}, "code": {"type": "string"}}}}}},
+      "ProjectUsage": {
+        "description": "检查 success 字段。成功时 quota 为所选范围内的扣费减退款，单位是 New API 原始额度。无匹配时为 0，退款多于扣费时为负。",
+        "content": { "application/json": { "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" }, "message": { "type": "string" },
+            "data": { "type": "object", "properties": {
+              "project_id": { "type": "string" }, "quota": { "type": "integer", "format": "int64" }
+            } }
+          }
+        }, "example": { "success": true, "message": "", "data": { "project_id": "project-film-42", "quota": 25 } } } }
+      },
       "AuthSessionLimit": {
         "description": "该用户的活跃登录 Session 已达上限",
         "content": {
@@ -5598,6 +5748,9 @@
       }
     },
     "securitySchemes": {
+      "TeamManagement": {"type": "http", "scheme": "bearer", "bearerFormat": "tbm_"},
+      "TeamMember": {"type": "http", "scheme": "bearer", "bearerFormat": "tbr_"},
+      "TeamDelegate": {"type": "http", "scheme": "bearer", "bearerFormat": "tbd_"},
       "SessionAuth1": {
         "type": "apiKey",
         "in": "cookie",

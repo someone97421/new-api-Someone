@@ -6,6 +6,10 @@ Keep replies to what the task needs; leave out unrequested asides and suggestion
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.
 
+## 三仓集中开发
+
+本 fork 在联动部署中集中分配模型调用资源与调用账户，负责渠道、调用额度、用量与结算。Asset Hub 团队版管理人员和正式素材，Canvas NAS 提供创作工作空间。网关独立部署时应能为普通 API 客户端提供同一套中转与结算能力。跨仓改动先读[三仓协同开发守则](../AssetHUB/docs/three-project-collaboration.md)。[Asset Hub 开发指南](../AssetHUB/AGENTS.md) · [Canvas V2 开发指南](../CK-Canvas-V2/AGENTS.md)
+
 ## Tech Stack
 
 - **Backend**: Go 1.26 for the root module and `tokenkit/`, Go 1.25.1 for `relaykit/` and `pluginkit/` (see each module’s `go.mod`), Gin web framework, GORM v2 ORM

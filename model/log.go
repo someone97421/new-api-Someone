@@ -74,6 +74,7 @@ type Log struct {
 	TokenId           int    `json:"token_id" gorm:"default:0;index"`
 	Group             string `json:"group" gorm:"index"`
 	Ip                string `json:"ip" gorm:"index;default:''"`
+	ProjectId         string `json:"project_id,omitempty" gorm:"column:project_id;type:varchar(128);default:''"`
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
@@ -313,6 +314,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 			return ""
 		}(),
 		RequestId:         requestId,
+		ProjectId:         common.RequestProjectID(c.Request),
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
@@ -382,6 +384,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			return ""
 		}(),
 		RequestId:         requestId,
+		ProjectId:         common.RequestProjectID(c.Request),
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
@@ -422,6 +425,7 @@ type RecordTaskBillingLogParams struct {
 	ModelName string
 	Quota     int
 	TokenId   int
+	ProjectId string
 	Group     string
 	Other     *LogOther
 	NodeName  string // 任务发起节点；为空时回退当前节点
@@ -451,6 +455,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		Quota:     params.Quota,
 		ChannelId: params.ChannelId,
 		TokenId:   params.TokenId,
+		ProjectId: params.ProjectId,
 		Group:     params.Group,
 		Other:     other.JSONString(),
 	}

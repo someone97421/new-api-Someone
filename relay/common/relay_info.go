@@ -154,6 +154,7 @@ type RelayInfo struct {
 	SubscriptionPlanTitle string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
+	ProjectId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
 	SubscriptionAmountTotal               int64
 	SubscriptionAmountUsedAfterPreConsume int64
@@ -646,6 +647,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		ReasoningEffort: reasoningEffort,
 
 		RequestId:  reqId,
+		ProjectId:  common.RequestProjectID(c.Request),
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		UsingGroup: common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
