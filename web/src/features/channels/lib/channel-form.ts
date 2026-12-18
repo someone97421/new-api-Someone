@@ -319,6 +319,7 @@ export const channelFormSchema = z
     file_relay_enabled: z.boolean().optional(),
     file_relay_strict: z.enum(['inherit', 'on', 'off']).optional(),
     tls_insecure_skip_verify: z.boolean().optional(),
+    no_charge_empty_failure: z.boolean().optional(),
     pass_through_body_enabled: z.boolean().optional(),
     body_text_replacement: z
       .object({
@@ -538,6 +539,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   file_relay_enabled: false,
   file_relay_strict: 'inherit',
   tls_insecure_skip_verify: false,
+  no_charge_empty_failure: false,
   pass_through_body_enabled: false,
   body_text_replacement: { enabled: false, rules: [] },
   responses_websocket_enabled: false,
@@ -594,6 +596,7 @@ export function transformChannelToFormDefaults(
     file_relay_enabled: false,
     file_relay_strict: 'inherit' as 'inherit' | 'on' | 'off',
     tls_insecure_skip_verify: false,
+    no_charge_empty_failure: false,
     pass_through_body_enabled: false,
     body_text_replacement: {
       enabled: false,
@@ -629,6 +632,7 @@ export function transformChannelToFormDefaults(
           parsed.file_relay?.strict
         ),
         tls_insecure_skip_verify: parsed.tls_insecure_skip_verify === true,
+        no_charge_empty_failure: parsed.no_charge_empty_failure === true,
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         body_text_replacement: {
           enabled: parsed.body_text_replacement?.enabled === true,
@@ -848,6 +852,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (formData.tls_insecure_skip_verify === true) {
     settingObj.tls_insecure_skip_verify = true
+  }
+  if (formData.no_charge_empty_failure === true) {
+    settingObj.no_charge_empty_failure = true
   }
 
   return JSON.stringify(settingObj)

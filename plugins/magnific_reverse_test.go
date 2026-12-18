@@ -35,7 +35,15 @@ func TestMagnificReverseModel3D(t *testing.T) {
 	parts := any2APIObject(t, value)["parts"]
 	assert.Contains(t, parts, map[string]any{"name": "capability_id", "value": "magnific-image-to-3d"})
 	assert.Contains(t, parts, map[string]any{"name": "references", "fileRef": "request_file:references#1", "filename": "left.webp"})
-	assert.Contains(t, parts, map[string]any{"name": "extra_json", "value": `{"image_views":["front","left"],"rig":false}`})
+	var extraJSON string
+	for _, item := range parts.([]any) {
+		part := item.(map[string]any)
+		if part["name"] == "extra_json" {
+			extraJSON, _ = part["value"].(string)
+		}
+	}
+	require.NotEmpty(t, extraJSON)
+	assert.JSONEq(t, `{"image_views":["front","left"],"rig":false}`, extraJSON)
 	value, err = plugin.Engine.Call(ctx, "extractUsage", driver)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"model_count": float64(1)}, any2APIObject(t, value))

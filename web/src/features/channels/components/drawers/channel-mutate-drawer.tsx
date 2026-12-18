@@ -345,6 +345,7 @@ const SENSITIVE_FORM_FIELDS = [
   'file_relay_enabled',
   'file_relay_strict',
   'tls_insecure_skip_verify',
+  'no_charge_empty_failure',
   'pass_through_body_enabled',
   'body_text_replacement',
   'responses_websocket_enabled',

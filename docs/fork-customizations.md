@@ -1,7 +1,7 @@
 # Fork 定制差异记录
 
 本 fork 基于上游 [QuantumNous/new-api](https://github.com/QuantumNous/new-api)。
-当前合并基线：`upstream/main` = `34003e9c2`（`v1.0.0-rc.47` + 6 个上游提交）；本次自 `32e587406` 合入 44 个提交。
+本次合并目标：`upstream/main` = `65e80c796`（`v1.0.0-rc.52` 后的 39 个上游提交）；本次自 `04dfcbb7` 合入。
 本文档记录 fork 与上游的全部功能差异，供后续回并上游时对照。新增定制请同步更新本文件。
 
 ## 差异总览
@@ -19,6 +19,7 @@
 | 9 | Any2API 六供应商任务插件 | `plugins/shared/any2api.js`、`plugins/tasks/{rh-reverse,lovart,libtv,xyq,jimeng-reverse,magnific-reverse}/` | 保留共享驱动拼接与独立插件身份；官方即梦、Magnific 不替换 |
 | 10 | 按渠道请求体文字替换 | `common/body_text_replacement.go`、`controller/relay_attempt.go`、task jsplugin 解码、渠道编辑界面 | 每次尝试从原始请求替换，计费前重验；保留模型路由身份 |
 | 11 | 私有图片 artifact 交付 | `controller/plugin_protocol_image.go` | 使用最终成功任务的插件和渠道下载图片，支持 `artifact_key` 转 `b64_json` |
+| 12 | 团队付款绑定、分级额度、团队调用账本与项目用量 | `controller/team_binding.go`、`model/team_*.go`、`service/team_billing.go`、`common/project_id.go` | 团队调用必须沿用原 `teamBilling` 预占与结算；上游订阅封顶和无输出退款不得回退普通钱包，项目统计继续使用稳定项目 ID |
 
 ## 1. 鲸鱼插件（`plugins/tasks/jingyu/`）
 
@@ -145,3 +146,17 @@
 - 前端渠道配置文件首轮 100/101 通过，唯一失败是新增 Base UI Switch 禁用状态断言。改用 `aria-disabled` 后，定向复跑六个替换配置用例全部通过，其余 95 项未重复运行。
 - 运行验证同时修复共享插件 `.async` 语法扫描误判、模型声明大小写冲突、multipart 提示词误解析、Lovart 本地素材下标错位。已覆盖私有图片、远程/本地素材选择及最终供应商下载。
 - 未执行真实供应商请求或收费生成；实际账号权限、供应商可用性与成品质量仍需上线前使用自有账号确认。代码尚未提交或推送。
+
+## 2026-12-16 上游 rc.52 后续合并
+
+- 保留上游只读 `read` 路由与 fork 的 `content` 内容代理：前者禁止同路径共享，后者继续要求同类型绑定及一致的任务 ID 位置；Schema、Go/TypeScript 合同和原生任务查询分流同步保留。
+- 渠道级无输出失败退款经既有最终失败入口执行；团队请求仍由 `teamBilling` 终结原团队调用。个人用量统计采用认证用户 ID，项目统计及跨供应商最终响应逻辑不变。团队令牌仍沿用既有路由白名单，新 `read` 路由未自动扩权。
+- 修正合并暴露的测试夹具：数据库故障子测试先于新增统计夹具执行；团队测试用户使用唯一邀请码；Magnific 比较 JSON 语义；RH 通过真实上游请求头读取 multipart boundary。未改变对应生产逻辑。
+
+### 验证与边界
+
+- 主模块及独立 `pluginkit`、`relaykit` 构建通过；插件合同、路由、控制器、模型、服务、中间件及 OpenAI/Claude/AWS/Gemini/高级自定义渠道定向回归通过，`plugins` 全包通过。
+- 前端使用 Bun 1.4.3：1519 个文件类型检查无错误，57 个变更文件 lint 为 0 错误、1 个上游测试风格 warning；10 个相关测试文件共 265 项通过；七种语言各有 7903 个翻译键，无缺失或多余。项目声明的 Bun 1.4.4 未另行安装。
+- 真实 SQLite 3.50.4 回归通过。MySQL、PostgreSQL、ClickHouse 的测试 DSN 未配置，相应矩阵项未执行；不得据此声称三库或日志全矩阵兼容。
+- `router` 全包非全绿：`TestGeminiRelayHandsLongRunningPredictionToPluginRoute`、`TestProductionPluginNativeQueryTraversesInnerRouter`、`TestNativeRouteCredentialFormsAuthenticateThroughTokenAuth` 和 `TestAccessTokenRouteRulesCoverEveryDashboardRoute` 存在用户上下文、原生认证或定制路由覆盖失败；均在合并前源码副本中复现，本次未扩展修复。
+- 未执行真实供应商请求或收费生成。

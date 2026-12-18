@@ -15,7 +15,7 @@ func TestTeamBindingSettlementAndDelegation(t *testing.T) {
 	t.Setenv("CRYPTO_SECRET", "test-secret-for-team-binding-only")
 	require.NoError(t, DB.AutoMigrate(&TeamBinding{}, &TeamProject{}, &TeamMember{}, &TeamOperation{}, &TeamDelegation{}, &TeamCall{}))
 	ctx := context.Background()
-	payer := User{Username: uuid.NewString()[:12], Quota: 1000, Status: common.UserStatusEnabled}
+	payer := User{Username: uuid.NewString()[:12], Quota: 1000, Status: common.UserStatusEnabled, AffCode: "team-payer"}
 	require.NoError(t, DB.Create(&payer).Error)
 	binding, err := CreateTeamBinding(ctx, payer.Id, "source", payer.Username, "bind")
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestTeamBindingSettlementAndDelegation(t *testing.T) {
 	won, err := task.FinalizeTeamTask(ctx, TaskStatusSubmitted, 50)
 	require.NoError(t, err)
 	require.True(t, won)
-	foreign := User{Username: uuid.NewString()[:12], Status: common.UserStatusEnabled}
+	foreign := User{Username: uuid.NewString()[:12], Status: common.UserStatusEnabled, AffCode: "team-foreign"}
 	require.NoError(t, DB.Create(&foreign).Error)
 	_, err = RefundSettledTeamCall(ctx, foreign.Id, binding.ID, other.ID, "foreign-payer", 50)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)

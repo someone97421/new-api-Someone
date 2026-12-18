@@ -3,6 +3,7 @@ package plugins_test
 import (
 	"bytes"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -110,7 +111,11 @@ func TestRHReverseProtocolConversion(t *testing.T) {
 				c.Set("task_request", intent["requestBody"])
 				wire, err := adaptor.BuildRequestBody(c, info)
 				require.NoError(t, err)
-				form, err := multipart.NewReader(wire, strings.TrimPrefix(c.GetHeader("Content-Type"), "multipart/form-data; boundary=")).ReadForm(1024)
+				upstreamRequest := httptest.NewRequest(http.MethodPost, "https://rh.example", nil)
+				require.NoError(t, adaptor.BuildRequestHeader(c, upstreamRequest, info))
+				_, params, err := mime.ParseMediaType(upstreamRequest.Header.Get("Content-Type"))
+				require.NoError(t, err)
+				form, err := multipart.NewReader(wire, params["boundary"]).ReadForm(1024)
 				require.NoError(t, err)
 				assert.Equal(t, fields, form.Value)
 				require.NoError(t, form.RemoveAll())
@@ -161,7 +166,11 @@ func TestRHReverseNativeMultipartFiles(t *testing.T) {
 	require.NoError(t, err)
 	content, err := io.ReadAll(body)
 	require.NoError(t, err)
-	reader := multipart.NewReader(bytes.NewReader(content), strings.TrimPrefix(c.GetHeader("Content-Type"), "multipart/form-data; boundary="))
+	upstreamRequest := httptest.NewRequest(http.MethodPost, "https://rh.example", nil)
+	require.NoError(t, adaptor.BuildRequestHeader(c, upstreamRequest, info))
+	_, params, err := mime.ParseMediaType(upstreamRequest.Header.Get("Content-Type"))
+	require.NoError(t, err)
+	reader := multipart.NewReader(bytes.NewReader(content), params["boundary"])
 	form, err := reader.ReadForm(1024)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, form.RemoveAll()) })

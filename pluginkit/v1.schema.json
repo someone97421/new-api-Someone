@@ -164,15 +164,28 @@
         "maxBytes": {"type": "integer", "exclusiveMinimum": 0}
       }
     },
-    "route": {
+    "route": {"oneOf": [{"$ref": "#/$defs/taskRoute"}, {"$ref": "#/$defs/readRoute"}, {"$ref": "#/$defs/contentRoute"}]},
+    "readRoute": {
+      "type": "object", "additionalProperties": false,
+      "required": ["method", "path", "type", "source", "render"],
+      "properties": {
+        "method": {"const": "GET"}, "path": {"type": "string", "pattern": "^/"}, "type": {"const": "read"},
+        "source": {"enum": ["models", "upstream"]},
+        "render": {"type": "string", "minLength": 1}, "build": {"type": "string", "minLength": 1},
+        "matchParam": {"type": "string", "minLength": 1, "description": "Path parameter matched to a plain top-level string of the same name in channelConfig."},
+        "authHeader": {"const": "api-key"}
+      },
+      "if": {"properties": {"source": {"const": "upstream"}}},
+      "then": {"required": ["build"]}, "else": {"not": {"required": ["build"]}}
+    },
+    "taskRoute": {"type": "object", "additionalProperties": false, "required": ["method", "path", "type", "render"], "properties": {"method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}, "path": {"type": "string", "pattern": "^/"}, "type": {"enum": ["submit", "query", "dynamic"]}, "action": {"type": "string"}, "taskIdParam": {"type": "string"}, "retainResult": {"type": "boolean"}, "decode": {"type": "string"}, "render": {"type": "string"}, "models": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}}, "allOf": [{"if": {"properties": {"type": {"const": "query"}}}, "then": {"allOf": [{"not": {"required": ["decode"]}}, {"not": {"required": ["models"]}}, {"not": {"required": ["retainResult"]}}]}}, {"if": {"properties": {"type": {"enum": ["submit", "dynamic"]}}}, "then": {"required": ["decode"]}}]},
+    "contentRoute": {
       "type": "object", "additionalProperties": false, "required": ["method", "path", "type"],
-      "description": "A native route. Content routes must include the path parameter named by taskIdParam (task_id by default). The host checks that parameter and requires the listArtifacts and buildContentRequest exports.",
-      "properties": {"method": {"enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]}, "path": {"type": "string", "pattern": "^/"}, "type": {"enum": ["submit", "query", "dynamic", "content"]}, "action": {"type": "string"}, "taskIdParam": {"type": "string"}, "retainResult": {"type": "boolean"}, "decode": {"type": "string"}, "render": {"type": "string"}, "models": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}},
-      "allOf": [
-        {"if": {"properties": {"type": {"const": "query"}}}, "then": {"required": ["render"], "allOf": [{"not": {"required": ["decode"]}}, {"not": {"required": ["models"]}}, {"not": {"required": ["retainResult"]}}]}},
-        {"if": {"properties": {"type": {"enum": ["submit", "dynamic"]}}}, "then": {"required": ["decode", "render"]}},
-        {"if": {"properties": {"type": {"const": "content"}}}, "then": {"properties": {"method": {"enum": ["GET", "HEAD"]}}, "allOf": [{"not": {"required": ["decode"]}}, {"not": {"required": ["render"]}}, {"not": {"required": ["action"]}}, {"not": {"required": ["models"]}}, {"not": {"required": ["retainResult"]}}]}, "else": {"properties": {"method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}}}}
-      ]
+      "description": "A native content route. Its path must include the parameter named by taskIdParam (task_id by default), and the plugin must export listArtifacts and buildContentRequest.",
+      "properties": {
+        "method": {"enum": ["GET", "HEAD"]}, "path": {"type": "string", "pattern": "^/"},
+        "type": {"const": "content"}, "taskIdParam": {"type": "string"}
+      }
     },
     "relayRoute": {
       "type": "object",
